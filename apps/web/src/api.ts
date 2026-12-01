@@ -171,6 +171,7 @@ export type TraceLink = {
     targetNode: RequirementNode
 };
 export type Phase2Block = {
+    datasetSources?: {ref: string; title: string; url: string}[];
     type: "heading" | "paragraph" | "list" | "table" | "table_selector" | "requirement_actions" | "reference_list" | "error";
     text?: string;
     level?: number;

@@ -47,18 +47,37 @@ export class SettingsController {
     @Get("matrix") async getMatrix(@Req() request: any) {
         requireAdmin(request);
         const setting = await this.db.systemSetting.findUnique({where: {key: "matrixCallbackBase"}});
-        return {callbackBase: setting?.value ?? ""};
+        const dataset = await this.db.systemSetting.findUnique({where: {key: "datasetSearchUrl"}});
+        return {callbackBase: setting?.value ?? "", datasetSearchUrl: dataset?.value ?? ""};
     }
 
-    @Put("matrix") async updateMatrix(@Req() request: any, @Body() body: {callbackBase?: unknown}) {
+    @Put("matrix") async updateMatrix(@Req() request: any, @Body() body: {callbackBase?: unknown; datasetSearchUrl?: unknown}) {
         requireAdmin(request);
         const key = "matrixCallbackBase", value = normalizeMatrixAddress(body?.callbackBase);
+        const datasetKey = "datasetSearchUrl";
+        let datasetSearchUrl = typeof body?.datasetSearchUrl === "string" ? body.datasetSearchUrl.trim() : "";
+        if (body?.datasetSearchUrl !== undefined && typeof body.datasetSearchUrl !== "string") {
+            throw new BadRequestException("Dataset 查询地址必须是字符串");
+        }
+        if (datasetSearchUrl) {
+            try {
+                const url = new URL(datasetSearchUrl);
+                if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
+                    || url.search || url.hash || !url.pathname.endsWith("/api/v1/search")) throw new Error();
+                datasetSearchUrl = url.href;
+            } catch {
+                throw new BadRequestException("请输入路径以 /api/v1/search 结尾的完整 HTTP(S) 地址");
+            }
+        }
         await this.db.$transaction([
+            ...(body?.datasetSearchUrl === undefined ? [] : [this.db.systemSetting.upsert({
+                where: {key: datasetKey}, create: {key: datasetKey, value: datasetSearchUrl}, update: {value: datasetSearchUrl}
+            })]),
             this.db.systemSetting.upsert({where: {key}, create: {key, value}, update: {value}}),
             this.db.auditLog.create({data: {userId: request.user.id, action: "MATRIX_CONFIG_CHANGED",
                 resourceType: "SystemSetting", resourceId: key}})
         ]);
-        return {callbackBase: value};
+        return this.getMatrix(request);
     }
 
     @Post("users") async createUser(@Req() request: any, @Body() body: { username?: string; password?: string }) {

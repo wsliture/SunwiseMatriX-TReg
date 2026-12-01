@@ -51,7 +51,8 @@ const tableOption = (values: SourceTableOption[] | undefined, key: string) => {
     return index.get(key)
 };
 
-function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false, editing, binding, onEditSources, drafts, availableSourceRefs, annotation}: {
+function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false, editing, binding, onEditSources, drafts, availableSourceRefs, annotation, datasetSources}: {
+    datasetSources?: Phase2Block["datasetSources"];
     targetId?: string;
     links: TraceLink[];
     onSource: (link: TraceLink) => void;
@@ -59,13 +60,13 @@ function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false
     inline?: boolean; editing?: boolean; binding?: Phase2EditBinding; onEditSources?: (binding: Phase2EditBinding) => void;
     drafts?: Record<string, unknown>; availableSourceRefs?: SourceRefOption[]; annotation?: RequirementDiffAnnotation
 }) {
-    if (!targetId && !(editing && binding)) return null;
+    if (!targetId && !datasetSources?.length && !(editing && binding)) return null;
     const values = [...new Map(links.filter(link => link.targetNodeId === targetId)
         .map(link => [link.sourceNodeId, link])).values()];
     const hasDraft = Boolean(editing && binding && Object.prototype.hasOwnProperty.call(drafts || {}, binding.edit_key));
     const draftRefs = hasDraft ? (drafts?.[binding!.edit_key] as string[] || []) : undefined;
     const diffRefs = annotation?.sourceRefs;
-    if (!values.length && !hasDraft && !diffRefs?.length && !annotation?.changedFields?.includes("sourceRefs") && !(editing && binding)) return null;
+    if (!values.length && !datasetSources?.length && !hasDraft && !diffRefs?.length && !annotation?.changedFields?.includes("sourceRefs") && !(editing && binding)) return null;
     const Wrapper = inline ? "span" : "div";
     const openEditor = () => editing && binding && onEditSources?.(binding);
     const counterpart = new Set(annotation?.counterpartSourceRefs || []);
@@ -88,7 +89,10 @@ function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false
             {editing && binding || !sourceHref ? <span>{link.sourceNode.document?.name.replace(/\.docx$/i, "")} {link.sourceNode.number || link.sourceNode.title}</span> :
                 <BrowseLink to={sourceHref(link)} onFollow={() => onSource(link)}>{link.sourceNode.document?.name.replace(/\.docx$/i, "")} {link.sourceNode.number || link.sourceNode.title}</BrowseLink>}
         </Tag>)}
-        {diffRefs?.length === 0 && annotation?.changedFields?.includes("sourceRefs") && <Tag>无</Tag>}
+        {datasetSources?.map(source => <Tag color="geekblue" key={source.ref}>
+            <a href={source.url} target="_blank" rel="noopener noreferrer">历史案例 · {source.title || "案例详情"}</a>
+        </Tag>)}
+        {!datasetSources?.length && diffRefs?.length === 0 && annotation?.changedFields?.includes("sourceRefs") && <Tag>无</Tag>}
     </Wrapper>
 }
 
@@ -468,7 +472,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
         </section>
     }
     if (block.type === "paragraph") return <div {...anchorProps} className={`phase2-paragraph${active}${diffClass}${pendingRequirementDelete ? " phase2-requirement-pending-delete" : ""}`}>
-        <p>{annotation && block.businessId && annotation.nodeType === "requirement" ? <DiffText annotation={annotation} businessId={block.businessId}/> : renderParts(block.parts, block.text, {editing: editing && !pendingRequirementDelete, drafts, onDraft, annotation})}<TraceSourceLinks targetId={block.anchorId} links={links} onSource={onSource} sourceHref={sourceHref} inline editing={editing && !pendingRequirementDelete} binding={block.sourceBinding} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={annotation}/>
+        <p>{annotation && block.businessId && annotation.nodeType === "requirement" ? <DiffText annotation={annotation} businessId={block.businessId}/> : renderParts(block.parts, block.text, {editing: editing && !pendingRequirementDelete, drafts, onDraft, annotation})}<TraceSourceLinks targetId={block.anchorId} links={links} onSource={onSource} sourceHref={sourceHref} inline datasetSources={block.datasetSources} editing={editing && !pendingRequirementDelete} binding={block.sourceBinding} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={annotation}/>
             {editing && block.requirementKey && block.requirementBinding && <Button className="phase2-requirement-delete" type="text" danger size="small" icon={<DeleteOutlined/>}
                 onClick={() => onRequirementOperation?.({container_key: block.requirementBinding!.container_key, operation: "delete_requirement", requirement_key: block.requirementKey})}>{pendingRequirementDelete ? "撤销删除" : "删除 TR"}</Button>}</p></div>;
     if (block.type === "list") return <div className="phase2-list">{block.items?.map((item, index) => <p

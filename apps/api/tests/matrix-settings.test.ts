@@ -32,11 +32,15 @@ it("stores the normalized callback address", async () => {
     const controller = new SettingsController(db as any);
     const admin = {user: {id: "admin", role: "ADMIN"}};
     expect(await controller.updateMatrix(admin, {callbackBase: "http://192.0.2.5:8086/prefix/"}))
-        .toEqual({callbackBase: "http://192.0.2.5:8086/prefix"});
-    expect(await controller.getMatrix(admin)).toEqual({callbackBase: "http://192.0.2.5:8086/prefix"});
+        .toEqual({callbackBase: "http://192.0.2.5:8086/prefix", datasetSearchUrl: ""});
+    expect(await controller.getMatrix(admin)).toEqual({callbackBase: "http://192.0.2.5:8086/prefix", datasetSearchUrl: ""});
 
-    await controller.updateMatrix(admin, {callbackBase: ""});
-    expect(await controller.getMatrix(admin)).toEqual({callbackBase: ""});
-    expect(findUnique.mock.calls.every(([{where}]) => where.key === "matrixCallbackBase")).toBe(true);
+    const datasetSearchUrl = "http://dataset.internal/prefix/api/v1/search";
+    await controller.updateMatrix(admin, {callbackBase: "", datasetSearchUrl});
+    expect(await controller.getMatrix(admin)).toEqual({callbackBase: "", datasetSearchUrl});
+    expect(settings.get("datasetSearchUrl")).toBe(datasetSearchUrl);
+    await expect(controller.updateMatrix(admin, {callbackBase: "", datasetSearchUrl: "file:///api/v1/search"})).rejects.toThrow();
+    await controller.updateMatrix(admin, {callbackBase: "", datasetSearchUrl: ""});
+    expect(await controller.getMatrix(admin)).toEqual({callbackBase: "", datasetSearchUrl: ""});
     expect(settings.get("matrixStartStopIp")).toBe("192.0.2.9");
 });

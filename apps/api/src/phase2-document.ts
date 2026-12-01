@@ -13,6 +13,7 @@ export type Phase2RequirementBinding = {
 };
 export type Phase2TextPart = {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding};
 export type Phase2Block = {
+    datasetSources?: {ref: string; title: string; url: string}[];
     type: "heading" | "paragraph" | "list" | "table" | "table_selector" | "requirement_actions" | "reference_list" | "error";
     text?: string;
     level?: number;
@@ -461,14 +462,20 @@ function functional(data: Json, artifact: string, lookup: ReturnType<typeof maps
                 target = lookup.anchor(artifact, undefined, requirementId);
             const suffix = requirementId.match(/-(\d+)$/u)?.[1] || "";
             const prefix = suffix ? requirementId.slice(0, -suffix.length) : `${functionalPrefix}-`;
+            const allRefs = refs(processing);
+            const sourceRefs = allRefs.filter(ref => !ref.startsWith("dataset::"));
+
             blocks.push({
                 type: "paragraph",
                 text: `${requirementId}：${text(processing.content)}`,
                 parts: [{text: prefix}, editablePart(suffix, binding(artifact, target?.id, "requirement_id_suffix", suffix, {business_id: requirementId}, "requirement_id_suffix")), {text: "："}, editablePart(processing.content, binding(artifact, target?.id, "content", processing.content, {business_id: requirementId}, "multiline"))],
                 anchorId: target?.id,
                 businessId: requirementId,
-                sourceRefs: refs(processing),
-                sourceBinding: binding(artifact, target?.id, "source_refs", refs(processing), {business_id: requirementId}, "source_refs"),
+                sourceRefs,
+                datasetSources: Array.isArray(processing.dataset_sources) ? processing.dataset_sources.filter((source: Json) =>
+                    typeof source?.ref === "string" && source.ref.startsWith("dataset::") && allRefs.includes(source.ref)
+                    && typeof source.title === "string" && typeof source.url === "string" && /^https?:\/\//i.test(source.url)) : undefined,
+                sourceBinding: binding(artifact, target?.id, "source_refs", sourceRefs, {business_id: requirementId}, "source_refs"),
                 requirementBinding,
                 requirementKey: editKey({artifact, business_id: requirementId, ...containerExtra, field: "content"})
             });

@@ -168,7 +168,7 @@ const projectHeadingHint = '所有的DOCX文档标题的样式都必须改为 "�
 
 function Projects() {
     const administrator = useQueryClient().getQueryData<CurrentUser>(["me"])?.role === "ADMIN";
-    const [pendingProject, setPendingProject] = useState<{name: string; file: File} | null>(null);
+    const [pendingProject, setPendingProject] = useState<{name: string; file: File; enableDatasetSearch: boolean} | null>(null);
     const creatingProject = useRef(false);
     const qc = useQueryClient(), nav = useNavigate(), query = useQuery({
         queryKey: ["projects"],
@@ -176,9 +176,10 @@ function Projects() {
         refetchInterval: query => projectsNeedPolling(query.state.data) ? 3000 : false
     }), [open, setOpen] = useState(false), [archiveFile, setArchiveFile] = useState<File | null>(null),
         [createForm] = Form.useForm(), upload = useMutation({
-        mutationFn: async ({name, file}: { name: string; file: File }) => {
+        mutationFn: async ({name, file, enableDatasetSearch}: { name: string; file: File; enableDatasetSearch: boolean }) => {
             const form = new FormData();
             form.append("name", name);
+            form.append("enableDatasetSearch", String(enableDatasetSearch));
             form.append("file", file);
             return api<Project>("/projects", {method: "POST", body: form})
         }, onSuccess: p => {
@@ -237,7 +238,7 @@ function Projects() {
         }} onOk={() => createForm.submit()}><Form form={createForm} layout="vertical" onFinish={values => {
         if (pendingProject || creatingProject.current) return;
         if (!archiveFile) return message.error("请选择源文档ZIP压缩包");
-        setPendingProject({name: values.name.trim(), file: archiveFile})
+        setPendingProject({name: values.name.trim(), file: archiveFile, enableDatasetSearch: values.enableDatasetSearch === true})
     }}><Form.Item name="name" label="项目名称" rules={[{required: true, whitespace: true, message: "请输入项目名称"},
         {max: 100, message: "项目名称不能超过100个字符"},
         {validator: (_, value) => {
@@ -246,6 +247,9 @@ function Projects() {
                 ? Promise.reject(new Error("项目名称已存在，请使用其他名称"))
                 : Promise.resolve()
         }}]}><Input placeholder="请输入项目名称"/></Form.Item>
+        <Form.Item name="enableDatasetSearch" valuePropName="checked" initialValue={false}>
+            <Checkbox>启用案例检索</Checkbox>
+        </Form.Item>
         <Form.Item label="源文档压缩包" required><Upload.Dragger accept=".zip" maxCount={1}
             beforeUpload={file => {
                 setArchiveFile(file);

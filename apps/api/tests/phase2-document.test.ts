@@ -268,11 +268,15 @@ describe("raw open question placement", () => {
             open_questions: ["确认CAN波特率", "确认CAN波特率", " "]
         }));
         await writeFile(path.join(dataDir, "hardware-interface-blocks", "broken.raw.json"), "{");
+        const datasetSource = {ref: "dataset::sample::case", title: "遥测历史案例",
+            url: "https://dataset.example/datasets/sample/cases?caseId=case"};
         await writeFile(path.join(dataDir, "functional-test-content.json"), JSON.stringify({
             children: [{title_no: "4.1.1", title: "初始化功能", init_content: {
                 summary: "初始化", input_flow: [], processing: [], output_flow: [], tables: []
             }}, {title_no: "4.1.2", title: "遥测功能", other_content: {
-                summary: "遥测", input_flow: [], processing: [], output_flow: [], tables: []
+                summary: "遥测", input_flow: [], output_flow: [], tables: [],
+                processing: [{requirement_id: "TR-GN-001", content: "读取遥测",
+                    source_refs: ["primary::SRS-3.1", datasetSource.ref], dataset_sources: [datasetSource]}]
             }}]
         }));
         await writeFile(path.join(dataDir, "functional-init-content.raw.json"), JSON.stringify({
@@ -298,6 +302,8 @@ describe("raw open question placement", () => {
         }));
 
         const document = await buildPhase2Document(workspace, []);
+        const telemetry = document.chapters.flatMap(chapter => chapter.blocks).find(block => block.businessId === "TR-GN-001");
+        expect(telemetry).toMatchObject({sourceRefs: ["primary::SRS-3.1"], datasetSources: [datasetSource]});
         const interfaceSummary = document.chapters.find(item => item.number === "4.3")?.blocks
             .find(block => block.type === "table" && block.caption?.includes("接口需求项总结表"));
         expect(interfaceSummary?.columns).toEqual(["序号", "接口需求描述", "对应测试需求标识", "相关说明", "对应接口名称", "接口标识"]);

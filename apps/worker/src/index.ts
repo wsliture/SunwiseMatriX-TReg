@@ -1,3 +1,4 @@
+import {syncDatasetSearchUrl} from "./dataset-config.js";
 import "dotenv/config";
 import {opencodeFetch, describeError} from "./opencode-transport.js";
 import {runSessionTasks} from "./session-tasks.js";
@@ -376,6 +377,7 @@ new Worker("phase2", async job => {
             }
             await update(runId, {completed, progress: progressOf(completed), attempt});
         }
+        await syncDatasetSearchUrl(db, p.workspacePath);
         const created = await client.session.create({directory: p.workspacePath, title: `Phase 2 ${p.id}`});
         if (!created.data) throw new Error("创建OpenCode会话失败");
         const sessionId = created.data.id;

@@ -1,3 +1,4 @@
+import {configureProjectDatasetSearch} from "./project-dataset-config.js";
 import {MatrixProjectAccess} from "./matrix-project-access.js";
 import {readWithRunClock, withElapsed} from "./run-clock.js";
 import {
@@ -133,7 +134,9 @@ export class ProjectsService {
             await mkdir(workspace, {recursive: true});
             await pipeline(file.file, createWriteStream(archive));
             await safeExtract(archive, extract, {docxOnly: true});
-            const projectRoot = await findProjectRoot(extract), updated = await this.db.project.update({
+            const projectRoot = await findProjectRoot(extract);
+            await configureProjectDatasetSearch(projectRoot, file.fields?.enableDatasetSearch?.value === "true");
+            const updated = await this.db.project.update({
                 where: {id: project.id},
                 data: {workspacePath: projectRoot, status: "PENDING_GENERATION", missingArtifacts: REQUIRED}
             });

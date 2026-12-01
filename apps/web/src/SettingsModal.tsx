@@ -6,7 +6,7 @@ import {api, type CurrentUser} from "./api";
 
 export type SettingsTab = "password" | "users" | "opencode" | "matrix";
 
-type MatrixSettingsValues = {callbackBase: string};
+type MatrixSettingsValues = {callbackBase: string; datasetSearchUrl: string};
 
 function MatrixSettings() {
     const [form] = Form.useForm<MatrixSettingsValues>();
@@ -18,7 +18,7 @@ function MatrixSettings() {
     }, [query.data, form]);
     const save = useMutation({
         mutationFn: (value: MatrixSettingsValues) => api<MatrixSettingsValues>("/settings/matrix", {
-            method: "PUT", body: JSON.stringify({callbackBase: value.callbackBase ?? ""})
+            method: "PUT", body: JSON.stringify({callbackBase: value.callbackBase ?? "", datasetSearchUrl: value.datasetSearchUrl ?? ""})
         }),
         onSuccess: value => {
             client.setQueryData(["matrix-settings"], value);
@@ -28,6 +28,9 @@ function MatrixSettings() {
     return <Form form={form} layout="vertical" onValuesChange={() => save.reset()} onFinish={value => save.mutate(value)}>
         <Form.Item name="callbackBase" label="Matrix 回调基地址" extra="用于投递进度和结果。留空会暂停回调。">
             <Input placeholder="http://192.168.4.20:8080/jeecg-boot" disabled={!query.isSuccess || save.isPending}/>
+        </Form.Item>
+        <Form.Item name="datasetSearchUrl" label="Dataset 查询地址" extra="填写以 /api/v1/search 结尾的完整地址。OpenCode 和浏览器均需可访问。">
+            <Input placeholder="http://dataset.example.internal/api/v1/search" disabled={!query.isSuccess || save.isPending}/>
         </Form.Item>
         {query.error && <Alert type="error" showIcon message={query.error.message}/>}
         {save.error && <Alert type="error" showIcon message={save.error.message}/>}
