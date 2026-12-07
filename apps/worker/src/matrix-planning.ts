@@ -2,6 +2,7 @@ import type {Pool} from "pg";
 import type {Queue} from "bullmq";
 import {readFile} from "node:fs/promises";
 import path from "node:path";
+import {knownStageName} from "./stage-presentation.js";
 import {PHASE2_RETRY_BASE_DELAY_MS} from "./retry-policy.js";
 
 export function planningSummary(trace: {summary: {requirement_count: number}; rows: {
@@ -144,6 +145,16 @@ async function postCallback(base: string, kind: string, payload: object) {
     }
 }
 
+export function planningProgressPayload(row: {
+    toolId: string; runId: string; progress: number; status: string;
+    currentStage?: string | null; attemptCount: number;
+}) {
+    const text = row.status === "QUEUED"
+        ? row.currentStage === "resume_queued" ? "等待继续执行" : row.attemptCount ? "等待自动重试" : "等待生成"
+        : knownStageName(row.currentStage ?? "") ?? "正在生成测试需求";
+    return {toolId: row.toolId, runId: row.runId, percent: Math.max(0, Math.min(100, row.progress)), text};
+}
+
 export function deliverMatrixCallbacks(db: Pool) {
     poll("Matrix planning callbacks", async () => {
         const setting = await db.query('select value from "SystemSetting" where key=$1', ["matrixCallbackBase"]);
@@ -182,9 +193,7 @@ export function deliverMatrixCallbacks(db: Pool) {
                         const payload = final
                             ? {...ids, projectId: row.externalProjectId, sessionId: row.sessionId,
                                 status: "completed", resultJson: {summary: current.resultSummary}}
-                            : {...ids, percent: Math.max(0, Math.min(100, row.progress)),
-                                text: Array.from(row.status === "QUEUED"
-                                    ? (row.currentStage === "resume_queued" ? "等待继续执行" : row.attemptCount ? "等待自动重试" : "等待生成") : row.currentStage || "正在生成").slice(0, 500).join("")};
+                            : planningProgressPayload(row);
                         const receipt = await postCallback(base, kind, payload);
                         const attempts = (final ? current.resultAttempts :
                             current.progressKey === row.currentKey ? current.progressAttempts : 0) + 1;
