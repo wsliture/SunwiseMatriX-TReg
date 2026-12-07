@@ -222,7 +222,7 @@ export type Phase2Chapter = {
     skippedCount?: number
 };
 export type ReviewData = {
-    project: {id: string; name: string; status?: string};
+    project: {id: string; name: string; status?: string; source: NonNullable<Project["source"]>};
     documents: ({ id: string; name: string; parseStatus: string; parseError?: string; nodes: DocumentNode[] })[];
     requirements: RequirementNode[];
     links: TraceLink[];

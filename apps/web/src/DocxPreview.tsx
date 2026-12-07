@@ -9,16 +9,56 @@ const normalized = (value: string) => value.replace(/\s+/g, "").toLowerCase();
 const MIN_SCALE = 0.4, MAX_SCALE = 1.5, SCALE_STEP = 0.1;
 type ZoomMode = "fit" | "manual";
 
-export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onNodeClick, nodeHref}: {
+function arrangeReadingSections(wrapper: HTMLElement) {
+    const document = wrapper.ownerDocument;
+    const page = document.createElement("section");
+    page.className = "docx source-reader-page";
+    const body = document.createElement("article");
+    page.append(body);
+    let section = body;
+    for (const originalPage of Array.from(wrapper.children)) {
+        for (const part of Array.from(originalPage.children)) {
+            if (part.matches("header, footer")) continue;
+            for (const element of part.matches("article") ? Array.from(part.children) : [part]) {
+                if (element.matches("p") && !element.textContent?.trim() &&
+                    !element.querySelector("img, svg, math, canvas, object, video, audio, input, [id]")) {
+                    element.classList.add("source-reader-spacing")
+                }
+                const heading = element.matches("[data-source-node-id]");
+                if (heading) {
+                    section = document.createElement("section");
+                    section.className = "source-reader-section";
+                    body.append(section);
+                    element.classList.add("source-reader-heading");
+                }
+                if (element.matches("table")) {
+                    const tableFrame = document.createElement("div");
+                    tableFrame.className = "source-reader-table";
+                    tableFrame.append(element);
+                    section.append(tableFrame)
+                } else {
+                    section.append(element)
+                }
+            }
+        }
+    }
+    wrapper.replaceChildren(page)
+}
+
+export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onNodeClick, nodeHref, onSectionText,
+    reading = false, sourceCounts}: {
     documentId?: string;
     nodes: DocumentNode[];
     activeNodeId?: string;
     navigationKey?: number;
     onNodeClick: (id: string) => void;
     nodeHref?: (id: string) => string;
+    reading?: boolean;
+    sourceCounts?: ReadonlyMap<string, number>;
+    onSectionText?: (documentId: string, sections: Map<string, string>) => void;
 }) {
-    const navigationRef = useRef({nodeHref, onNodeClick});
-    navigationRef.current = {nodeHref, onNodeClick};
+    const navigationRef = useRef({nodeHref, onNodeClick, onSectionText});
+    navigationRef.current = {nodeHref, onNodeClick, onSectionText};
     const shell = useRef<HTMLDivElement>(null), container = useRef<HTMLDivElement>(null);
     const naturalSize = useRef({width: 0, height: 0});
     const [loading, setLoading] = useState(false), [error, setError] = useState<string>();
@@ -52,23 +92,26 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
         naturalSize.current = {width: 0, height: 0};
         setLoading(true);
         setError(undefined);
-        container.current.innerHTML = "";
-        container.current.removeAttribute("style");
+        const preview = container.current;
+        preview.replaceChildren();
+        preview.removeAttribute("style");
+        const pendingPreview = preview.ownerDocument.createElement("div");
         authenticatedFetch(`/api/documents/${documentId}/file`).then(response => {
             if (!response.ok) throw new Error(`DOCX加载失败（${response.status}）`);
             return response.arrayBuffer()
-        }).then(buffer => renderAsync(buffer, container.current!, undefined, {
-            className: "docx", inWrapper: true, ignoreWidth: false, ignoreHeight: false,
-            ignoreFonts: false, breakPages: true, renderHeaders: true, renderFooters: true
+        }).then(buffer => renderAsync(buffer, pendingPreview, undefined, {
+            className: "docx", inWrapper: true, ignoreWidth: reading, ignoreHeight: reading,
+            ignoreFonts: reading, breakPages: !reading, renderHeaders: !reading, renderFooters: !reading
         })).then(() => {
-            if (disposed || !container.current) return;
-            const wrapper = container.current.querySelector<HTMLElement>(".docx-wrapper");
-            if (wrapper) {
+            if (disposed) return;
+            preview.replaceChildren(...pendingPreview.childNodes);
+            const wrapper = preview.querySelector<HTMLElement>(".docx-wrapper");
+            if (wrapper && !reading) {
                 wrapper.style.transform = "none";
                 naturalSize.current = {width: wrapper.scrollWidth, height: wrapper.scrollHeight};
                 requestAnimationFrame(fitToWidth);
             }
-            const paragraphs = [...container.current.querySelectorAll<HTMLElement>("p")]
+            const paragraphs = [...preview.querySelectorAll<HTMLElement>("p")]
                 .filter(item => !item.closest("table, header, footer"));
             const used = new Set<HTMLElement>();
             for (const node of nodes) {
@@ -76,7 +119,7 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
                     heading = normalized(node.text || `${node.number || ""}${node.title}`),
                     candidates = paragraphs.filter(item => !used.has(item) && !item.querySelector("a") && normalized(item.textContent || "").includes(title));
                 const reversed = [...candidates].reverse();
-                let element = reversed.find(item => normalized(item.textContent || "") === heading) ||
+                const element = reversed.find(item => normalized(item.textContent || "") === heading) ||
                     reversed.find(item => normalized(item.textContent || "").startsWith(heading));
                 if (!element) continue;
                 used.add(element);
@@ -86,6 +129,16 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
                 anchor.className = "source-heading-link";
                 anchor.href = navigationRef.current.nodeHref?.(node.id) || "#";
                 while (element.firstChild) anchor.appendChild(element.firstChild);
+                if (reading && node.number && node.number !== "PREAMBLE") {
+                    element.classList.add("source-reader-numbered-heading");
+                    const existingNumber = anchor.textContent?.trimStart().match(/^\d+(?:\.\d+)*/)?.[0];
+                    if (existingNumber !== node.number) {
+                        const headingNumber = preview.ownerDocument.createElement("span");
+                        headingNumber.className = "workbench-heading-number";
+                        headingNumber.textContent = node.number;
+                        anchor.prepend(headingNumber, " ")
+                    }
+                }
                 element.appendChild(anchor);
                 anchor.addEventListener("click", event => {
                     if (!isPlainNavigation(event)) return;
@@ -93,12 +146,24 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
                     navigationRef.current.onNodeClick(node.id);
                 });
             }
+            if (reading && wrapper) arrangeReadingSections(wrapper);
+            const publishSectionText = navigationRef.current.onSectionText;
+            if (publishSectionText) {
+                const sections = new Map<string, string>();
+                let sectionId = nodes.find(node => node.number === "PREAMBLE")?.id;
+                for (const paragraph of preview.querySelectorAll<HTMLElement>("p")) {
+                    if (paragraph.closest("header, footer")) continue;
+                    sectionId = paragraph.dataset.sourceNodeId || sectionId;
+                    if (sectionId) sections.set(sectionId, `${sections.get(sectionId) || ""} ${paragraph.textContent || ""}`);
+                }
+                publishSectionText(documentId, sections)
+            }
         }).catch(reason => !disposed && setError(reason instanceof Error ? reason.message : String(reason)))
             .finally(() => !disposed && setLoading(false));
         return () => {
             disposed = true
         }
-    }, [documentId, nodes, fitToWidth]);
+    }, [documentId, nodes, reading, fitToWidth]);
     useEffect(() => {
         container.current?.querySelectorAll<HTMLElement>("[data-source-node-id]").forEach(element => {
             const anchor = element.querySelector<HTMLAnchorElement>("a.source-heading-link");
@@ -106,13 +171,13 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
         });
     }, [nodeHref, loading]);
     useEffect(() => {
-        if (!shell.current) return;
+        if (reading || !shell.current) return;
         const observer = new ResizeObserver(() => {
             if (zoomMode === "fit") requestAnimationFrame(fitToWidth)
         });
         observer.observe(shell.current);
         return () => observer.disconnect()
-    }, [fitToWidth, zoomMode]);
+    }, [fitToWidth, reading, zoomMode]);
     useEffect(() => {
         if (!container.current) return;
         container.current.querySelectorAll(".source-highlight").forEach(item => item.classList.remove("source-highlight"));
@@ -120,7 +185,19 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
         const target = container.current.querySelector<HTMLElement>(`[data-source-node-id="${CSS.escape(activeNodeId)}"]`);
         target?.classList.add("source-highlight");
         target?.scrollIntoView({behavior: "smooth", block: "center"})
-    }, [activeNodeId, loading, navigationKey]);
+    }, [activeNodeId, loading, navigationKey, reading]);
+    useEffect(() => {
+        if (!reading || loading) return;
+        container.current?.querySelectorAll<HTMLElement>(".source-reader-heading[data-source-node-id]").forEach(heading => {
+            heading.querySelector(".source-reader-count")?.remove();
+            const count = sourceCounts?.get(heading.dataset.sourceNodeId!);
+            if (!count) return;
+            const badge = heading.ownerDocument.createElement("span");
+            badge.className = "source-reader-count";
+            badge.textContent = `已追溯 ${count} 项需求`;
+            heading.append(badge)
+        });
+    }, [loading, reading, sourceCounts]);
     useEffect(() => {
         if (!touchToolbarOpen) return;
         const closeOnOutsidePointer = (event: PointerEvent) => {
@@ -131,8 +208,8 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
         document.addEventListener("pointerdown", closeOnOutsidePointer);
         return () => document.removeEventListener("pointerdown", closeOnOutsidePointer)
     }, [touchToolbarOpen]);
-    return <div ref={shell} className="docx-preview-shell">
-        {!error && <div className="docx-zoom-anchor">
+    return <div ref={shell} className={`docx-preview-shell${reading ? " docx-preview-reading" : ""}`}>
+        {!reading && !error && <div className="docx-zoom-anchor">
             <div className={`docx-zoom-dock${touchToolbarOpen ? " is-open" : ""}`}>
                 <Tooltip title="缩放文档" placement="left">
                     <Button className="docx-zoom-trigger" shape="circle" icon={<ZoomInOutlined/>}
@@ -159,7 +236,7 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
                 </div>
             </div>
         </div>}
-        {loading && <Spin tip="正在渲染DOCX"/>}
+        {loading && <Spin aria-label="正在渲染 DOCX"/>}
         {error && <Alert type="error" showIcon message="DOCX预览失败" description={error}/>}
         <div ref={container} className="docx-preview"/>
     </div>

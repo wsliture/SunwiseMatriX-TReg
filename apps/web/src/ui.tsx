@@ -6,6 +6,7 @@ import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import {createPortal} from "react-dom";
 import {
     Alert,
+    AutoComplete,
     Badge,
     Button,
     Card,
@@ -52,10 +53,15 @@ import {
     EyeOutlined,
     SaveOutlined,
     FileZipOutlined,
-    MenuUnfoldOutlined,
     PlusOutlined,
     RightOutlined,
-    StopOutlined
+    StopOutlined,
+    ApartmentOutlined,
+    BookOutlined,
+    FileTextOutlined,
+    LayoutOutlined,
+    SearchOutlined,
+    UploadOutlined
 } from "@ant-design/icons";
 import {Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams} from "react-router-dom";
 import {RequirementDiffPage} from "./RequirementDiff";
@@ -737,6 +743,25 @@ function treeOf<T extends {
     return build()
 }
 
+function WorkbenchSearch({label, value, onChange, items, onSelect}: {
+    label: string;
+    value: string;
+    onChange: (value: string) => void;
+    items: {id: string; label: string; text?: string}[];
+    onSelect: (id: string) => void;
+}) {
+    const query = value.trim().toLowerCase();
+    const options = query ? items.filter(item =>
+        [item.label, item.text].some(text => text?.toLowerCase().includes(query)))
+        .slice(0, 30).map(item => ({value: item.id, label: item.label})) : [];
+    return <AutoComplete className="workbench-search" value={value} onChange={onChange} options={options}
+        virtual={false} filterOption={false} onSelect={id => { onChange(""); onSelect(id) }}
+        notFoundContent={query ? "未找到匹配内容" : undefined}
+        aria-label={label} allowClear>
+        <Input prefix={<SearchOutlined/>} placeholder={label} aria-label={label}/>
+    </AutoComplete>
+}
+
 function Review() {
     const [reviewMessage, reviewMessageContext] = message.useMessage();
     const {id = ""} = useParams(), navigate = useNavigate(), [searchParams] = useSearchParams(),
@@ -760,8 +785,12 @@ function Review() {
         reviews = useQuery({
             queryKey: ["reviews", id],
             queryFn: () => api<ReviewRecord[]>(`/projects/${id}/reviews`),
-            retry: false
+            retry: false,
+            enabled: data.data?.project.source === "MANUAL"
         });
+    const [sourceSearch, setSourceSearch] = useState("");
+    const [sourceSectionText, setSourceSectionText] = useState<{documentId: string; sections: Map<string, string>}>();
+    const [requirementSearch, setRequirementSearch] = useState("");
     const [tracePopoverNodeId, setTracePopoverNodeId] = useState<string>();
     const [sourceNavigationKey, setSourceNavigationKey] = useState(0);
     const [requirementNavigation, setRequirementNavigation] = useState<{targetId: string; key: number}>();
@@ -964,7 +993,9 @@ function Review() {
     const discardDraft = useMutation({mutationFn: () => api<Phase2EditRun>(`/phase2-edit-runs/${editRunId}/discard`, {method: "POST"}),
         onMutate: () => setSubmissionLocked(true), onSuccess: run => { setEditRunId(run.id); void editRun.refetch() },
         onError: error => { setSubmissionLocked(false); message.error(error.message) }});
-    const [mainSizes, setMainSizes] = useState<SplitSizes | undefined>(() => loadSplitSizes("main"));
+    const [standaloneSizes, setStandaloneSizes] = useState<SplitSizes | undefined>(() => loadSplitSizes("workbench-main"));
+    const [embeddedSizes, setEmbeddedSizes] = useState<SplitSizes | undefined>(() => loadSplitSizes("workbench-embedded"));
+    const [sourceReading, setSourceReading] = useState(true);
     const [sourceDirectoryOpen, setSourceDirectoryOpen] = useState(false);
     const [requirementDirectoryOpen, setRequirementDirectoryOpen] = useState(false);
     const sourceCloseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -987,14 +1018,51 @@ function Review() {
     };
     const requirementHref = (targetId: string) => reviewHref(id, {requirementId: targetId, chapter: undefined}, searchParams.toString());
     const sourceHref = (documentId: string | undefined, sourceNodeId?: string) => reviewHref(id, {documentId, sourceNodeId}, searchParams.toString());
+    const isMatrix = data.data?.project.source === "MATRIX";
+    const embedded = isMatrix && window.self !== window.top;
+    const mainSizes = embedded ? embeddedSizes : standaloneSizes;
+    const setMainSizes = embedded ? setEmbeddedSizes : setStandaloneSizes;
+    const splitName = embedded ? "workbench-embedded" : "workbench-main";
+    const defaultMainSizes = embedded ? ["49%", "51%"] : ["36%", "64%"];
+    const locationParams = useMemo(() => {
+        if (!embedded || searchParams.get("chapter")?.trim() !== "1") return searchParams;
+        const visibleParams = new URLSearchParams(searchParams);
+        visibleParams.delete("chapter");
+        return visibleParams
+    }, [embedded, searchParams]);
+    const chapters = useMemo(() => (data.data?.phase2Document?.chapters || [])
+        .filter(chapter => !embedded || chapter.number !== "1"), [data.data?.phase2Document?.chapters, embedded]);
+    const requirements = useMemo(() => (data.data?.requirements || [])
+        .filter(node => !embedded || node.artifact !== "chapter1-scope.json"), [data.data?.requirements, embedded]);
+    const visibleIds = useMemo(() => new Set(requirements.map(node => node.id)), [requirements]);
+    const requirementItems = useMemo(() => {
+        const renderedIds = new Set(chapters.flatMap(chapter => chapter.blocks.flatMap(block =>
+            [block.anchorId, ...(block.rowAnchorIds || [])])));
+        return requirements.filter(node => node.nodeType === "requirement" && renderedIds.has(node.id))
+    }, [chapters, requirements]);
+    const workbenchRequirementIds = useMemo(() => new Set(requirementItems.map(item => item.id)), [requirementItems]);
+    const coverage = useMemo(() => {
+        if (!requirementItems.length) return "—";
+        const coveredIds = new Set(data.data?.links.map(link => link.targetNodeId));
+        const covered = requirementItems.filter(node => coveredIds.has(node.id)).length;
+        return `${Math.round(covered * 100 / requirementItems.length)}%`
+    }, [requirementItems, data.data?.links]);
+    const selectedSourceText = sourceSectionText?.documentId === documentId ? sourceSectionText?.sections : undefined;
     const selectedDocument = data.data?.documents.find(item => item.id === documentId),
-        requirements = data.data?.requirements || [],
         generation = data.data?.generation,
         generationActive = (["QUEUED", "RUNNING"] as string[]).includes(generation?.status || ""),
         generationFinalizing = generationActive && ["generate_phase2_traceability", "finalize_phase2_document"]
             .includes(String(generation?.currentStage || "").split(":", 1)[0]),
-        selectedRequirement = requirements.find(item => item.id === activeRequirementId) || (searchParams.has("requirementId") || searchParams.has("chapter") ? undefined : requirements[0]),
-        sourceCounts = useMemo(() => new Map((data.data?.links || []).map(link => link.sourceNodeId).map((sourceId, _, all) => [sourceId, all.filter(item => item === sourceId).length])), [data.data?.links]),
+        selectedRequirement = requirements.find(item => item.id === activeRequirementId),
+        sourceCounts = useMemo(() => {
+            const counts = new Map<string, number>();
+            for (const link of data.data?.links || []) {
+                if (visibleIds.has(link.targetNodeId) && link.targetNode.nodeType === "requirement") {
+                    counts.set(link.sourceNodeId, (counts.get(link.sourceNodeId) || 0) + 1);
+                }
+            }
+            return counts
+        }, [data.data?.links, visibleIds]),
         requirementTree = useMemo(() => treeOf(requirements.filter(node => node.nodeType !== "requirement"), node =>
             <BrowseLink className="requirement-tree-link" to={requirementHref(node.id)} onFollow={() => gotoRequirement(node.id)}>{node.number ? `${node.number} ` : ""}{node.title}</BrowseLink>), [requirements, id, searchParams]);
     const latestReviews = useMemo(() => {
@@ -1072,9 +1140,6 @@ function Review() {
             } else message.error(error.message)
         }
     });
-    useEffect(() => {
-        if (!activeRequirementId && requirements[0]) setRequirement(requirements[0].id)
-    }, [requirements, activeRequirementId]);
     useEffect(() => {
         const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key === "Escape") setTracePopoverNodeId(undefined)
@@ -1161,15 +1226,19 @@ function Review() {
             if (stopTimer) clearTimeout(stopTimer);
             resizeObserver?.disconnect()
         }
-    }, [requirementNavigation, data.data?.phase2Document?.chapters]);
+    }, [requirementNavigation, chapters]);
     useEffect(() => {
         if (!data.data) return;
-        const resolved = resolveReviewLocation(searchParams, requirements, data.data.documents);
+        const documents = data.data.documents;
+        // Prefer an indexed requirements source over supporting files with only a preamble.
+        const primaryDocument = documents.find(doc => doc.nodes.some(node => node.number && node.number !== "PREAMBLE"));
+        const orderedDocuments = primaryDocument ? [primaryDocument, ...documents.filter(doc => doc !== primaryDocument)] : documents;
+        const resolved = resolveReviewLocation(locationParams, requirements, orderedDocuments);
         const requirementKey = JSON.stringify([id, searchParams.get("requirementId"), searchParams.get("chapter"), resolved.requirementId]);
         if (restoredRequirement.current !== requirementKey) {
             restoredRequirement.current = requirementKey;
             if (resolved.requirementId) gotoRequirement(resolved.requirementId); else setRequirement(undefined);
-            if (resolved.invalidRequirement) message.warning("链接指向的需求或章节已不存在");
+            if (resolved.invalidRequirement && !data.data.requirements.some(node => node.id === searchParams.get("requirementId") && !visibleIds.has(node.id))) message.warning("链接指向的需求或章节已不存在");
         }
         const sourceKey = JSON.stringify([id, searchParams.get("documentId"), searchParams.get("sourceNodeId"), resolved.documentId, resolved.sourceNodeId]);
         if (restoredSource.current !== sourceKey) {
@@ -1179,8 +1248,8 @@ function Review() {
             setSourceNavigationKey(value => value + 1);
             if (resolved.invalidSource) message.warning("链接指向的源文档或章节已不存在");
         }
-    }, [id, searchParams, data.data?.documents, requirements]);
-    const uniqueTraceLinks = [...new Map((trace.data || []).map(link => [link.targetNodeId, link])).values()],
+    }, [id, searchParams, locationParams, data.data, requirements, visibleIds]);
+    const uniqueTraceLinks = [...new Map((trace.data || []).filter(link => visibleIds.has(link.targetNodeId)).map(link => [link.targetNodeId, link])).values()],
         sectionLinks = uniqueTraceLinks.filter(link => link.targetNode.nodeType !== "requirement"),
         requirementLinks = uniqueTraceLinks.filter(link => link.targetNode.nodeType === "requirement"),
         traceGroup = (title: string, links: TraceLink[], compact = false) => links.length ?
@@ -1231,7 +1300,7 @@ function Review() {
             }
             return false
         };
-    useProjectPageTitle(data.data?.project.name, "需求评审");
+    useProjectPageTitle(data.data?.project.name, "测试需求工作台");
     if (data.isLoading) return <Spin fullscreen/>;
     if (data.error) return <Shell backTo={`/projects/${id}`}><Alert type="error" message="评审数据加载失败"
                                                                     description={data.error.message}/></Shell>;
@@ -1241,17 +1310,11 @@ function Review() {
             <div className="phase2-generation-tail phase2-generation-ended" role="status">
                 {generation.status === "FAILED" ? "生成已失败，以上为当前已完成内容" : "生成已终止，以上为当前已完成内容"}
             </div> : null;
-    const requestedChapter = searchParams.get("chapter")?.trim(),
+    const requestedChapter = locationParams.get("chapter")?.trim(),
         validRequestedChapter = requestedChapter && CHAPTERS.some(item => item[3] === requestedChapter),
         requestedChapterAvailable = requestedChapter && requirements.some(node => node.nodeType === "section" && node.number === requestedChapter);
     const sourceDirectory = <aside className="tree-pane review-tree-pane"><Typography.Title
         level={5}>源文档</Typography.Title>
-        <Select style={{width: "100%"}} value={documentId} onChange={value => {
-            setTracePopoverNodeId(undefined);
-            setDocumentId(value);
-            setSource(undefined);
-            navigate(sourceHref(value))
-        }} options={data.data?.documents.map(item => ({value: item.id, label: item.name}))}/>
         {selectedDocument?.parseStatus === "FAILED" &&
             <Alert type="error" message="DOCX结构解析失败" description={selectedDocument.parseError}/>}<Tree blockNode
                                                                                                              showLine
@@ -1268,10 +1331,18 @@ function Review() {
                                                                                                                  }, 50)
                                                                                                              }}/>
     </aside>;
-    const sourceDocument = <main className="document docx-pane review-document-pane"><DocxPreview
+    const sourceDocument = <main className="document docx-pane review-document-pane">
+        {sourceReading && selectedDocument && <header className="source-reader-header"><h2>{selectedDocument.name}</h2></header>}
+        <DocxPreview reading={sourceReading} sourceCounts={sourceCounts}
         documentId={documentId} nodes={selectedDocument?.nodes || []} activeNodeId={activeSourceNodeId}
-        navigationKey={sourceNavigationKey}
-        nodeHref={nodeId => sourceHref(documentId, nodeId)} onNodeClick={nodeId => { setSource(nodeId); navigate(sourceHref(documentId, nodeId)) }}/></main>;
+        navigationKey={sourceNavigationKey} onSectionText={(documentId, sections) => setSourceSectionText({documentId, sections})}
+        nodeHref={nodeId => sourceHref(documentId, nodeId)} onNodeClick={nodeId => {
+            setSource(nodeId);
+            const linked = (data.data?.links || []).filter(link => link.sourceNodeId === nodeId && visibleIds.has(link.targetNodeId));
+            const target = linked.find(link => workbenchRequirementIds.has(link.targetNodeId))?.targetNodeId ?? linked[0]?.targetNodeId;
+            navigate(target ? reviewHref(id, {documentId, sourceNodeId: nodeId, requirementId: target, chapter: undefined},
+                searchParams.toString()) : sourceHref(documentId, nodeId))
+        }}/></main>;
     const requirementDirectory = <aside className="tree-pane review-tree-pane"><Typography.Title
         level={5}>测试需求目录</Typography.Title><Tree blockNode showLine treeData={requirementTree}
                                                        selectedKeys={selectedRequirement ? [selectedRequirement.id] : []}
@@ -1281,8 +1352,8 @@ function Review() {
     const requirementDocument = <main ref={requirementDocumentRef} className="document requirement-pane review-document-pane"
         onChangeCapture={documentEditing ? recordEditActivity : undefined}
         onBlurCapture={documentEditing ? stopEditActivity : undefined}><Phase2DocumentRenderer
-        chapters={data.data?.phase2Document?.chapters || []} links={data.data?.links || []}
-        activeId={selectedRequirement?.id} sourceHref={link => sourceHref(link.sourceNode.document?.id, link.sourceNodeId)} onSource={gotoSource} onEvaluate={openEvaluation} evaluationDisabled={generationActive}
+        chapters={chapters} links={data.data?.links || []} hideTitle={embedded} workbenchRequirementIds={workbenchRequirementIds}
+        activeId={selectedRequirement?.id} sourceHref={link => sourceHref(link.sourceNode.document?.id, link.sourceNodeId)} onSource={gotoSource} onEvaluate={isMatrix ? undefined : openEvaluation} evaluationDisabled={generationActive}
         reviewScores={reviewScores} editing={documentEditing} drafts={editorDrafts}
         onDraft={(binding, value) => { if (interactionLocked) return; recordEditActivity(); setEditorDrafts(current => ({...current, [binding.edit_key]: value})) }}
         onEditSources={binding => {
@@ -1346,7 +1417,9 @@ function Review() {
                 return [...current.filter(item => !(item.operation === "update_reference" && sameKey(item))), operation]
             }
             return [...current, operation]
-        }) }} onEditActivityEnd={stopEditActivity} readOnly={interactionLocked} interactionLocked={interactionLocked}/>{generationTail}</main>;
+        }) }} onEditActivityEnd={stopEditActivity} readOnly={interactionLocked} interactionLocked={interactionLocked}/>
+        {!chapters.length && !generationActive && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无测试需求文档"/>}
+        {generationTail}</main>;
     const persist = (name: string, setter: (sizes: SplitSizes) => void, threshold: number, bothSides: boolean) => (sizes: number[]) => {
         const next = snappedSizes(sizes, threshold, bothSides);
         setter(next);
@@ -1372,7 +1445,7 @@ function Review() {
                         cancelDirectoryClose(kind === "source" ? sourceCloseTimer : requirementCloseTimer);
                         setOpen(!open)
                     }}>
-                <MenuUnfoldOutlined/><span className="directory-hover-rail-label">目录</span>
+                <BookOutlined/><span className="directory-hover-rail-label">目录</span>
             </button>
             <div className={`directory-overlay directory-overlay-${kind}${open ? " is-open" : ""}`}
                  onMouseEnter={() => hoverDirectory(kind, true)} onMouseLeave={() => hoverDirectory(kind, false)}>
@@ -1454,15 +1527,39 @@ function Review() {
         <small>仅统计文档编辑状态下的有效操作时间</small>
     </div>;
     const changeCount = Object.keys(editorDrafts).length + tableOperations.length + requirementOperations.length + referenceOperations.length;
+    const sourceToolbar = <div className="requirement-toolbar source-toolbar">
+        <div className="source-toolbar-picker"><strong>源文档：</strong>
+            <Select size="small" prefix={<FileTextOutlined/>} value={documentId} aria-label="源文档"
+                onChange={value => {
+                    setSourceSearch("");
+                    setTracePopoverNodeId(undefined);
+                    navigate(sourceHref(value))
+                }} options={data.data?.documents.map(item => ({value: item.id, label: item.name}))}/>
+        </div>
+        <Button size="small" disabled={!documentId} onClick={() => setSourceReading(value => !value)}>
+            {sourceReading ? "分页预览" : "网页阅读"}
+        </Button>
+        <WorkbenchSearch label="搜索原文条款或关键字" value={sourceSearch} onChange={setSourceSearch}
+            items={(selectedDocument?.nodes || []).map(node => ({
+                id: node.id, label: [node.number === "PREAMBLE" ? "" : node.number, node.title].filter(Boolean).join(" "),
+                text: selectedSourceText?.get(node.id) || node.text
+            }))} onSelect={nodeId => {
+                setSource(nodeId);
+                setSourceNavigationKey(value => value + 1);
+                navigate(sourceHref(documentId, nodeId))
+            }}/>
+    </div>;
     const requirementToolbar = <div className="requirement-toolbar">
-        <div className="requirement-toolbar-context"><strong>第三方测试需求</strong>
-            <Popover content={editTimeDetails} trigger={["hover", "click"]} placement="bottomRight">
+        <div className="requirement-toolbar-context"><strong>测试需求文档</strong>
+            <span className="workbench-pane-counts"><span>共 <b>{requirementItems.length}</b> 项需求</span>
+                <span>可追溯动态用例 <b>0</b> 条</span></span>
+            {documentEditing && <Popover content={editTimeDetails} trigger={["hover", "click"]} placement="bottomRight">
                 <button type="button" className="edit-time-summary" aria-label="查看编辑用时详情">
                     <ClockCircleOutlined/><span>编辑用时</span><strong>{compactEditDuration(displayedMyEditDuration)}</strong>
                 </button>
-            </Popover>
+            </Popover>}
             {documentEditing ? <span className="requirement-edit-status">已修改 {changeCount} 项</span> :
-                <button type="button" className={`review-progress-summary ${pendingCount ? "is-pending" : "is-complete"}`}
+                !isMatrix && <button type="button" className={`review-progress-summary ${pendingCount ? "is-pending" : "is-complete"}`}
                         disabled={interactionLocked} onClick={() => {
                             setPendingAttention(false);
                             setReviewCenterOpen(true)
@@ -1471,22 +1568,31 @@ function Review() {
                     </button>}
         </div>
         <Space wrap className="requirement-toolbar-actions">{!documentEditing ? <>
+            <WorkbenchSearch label="搜索需求 ID 或正文" value={requirementSearch} onChange={setRequirementSearch}
+                items={requirementItems.map(node => ({
+                    id: node.id, label: [node.businessId, node.title].filter(Boolean).join(" "),
+                    text: JSON.stringify(node.content)
+                }))} onSelect={nodeId => {
+                    gotoRequirement(nodeId);
+                    navigate(requirementHref(nodeId))
+                }}/>
             <Button type="primary" className="phase2-edit-button" icon={<EditOutlined/>}
                     disabled={interactionLocked || inlineEditor.isLoading} loading={inlineEditor.isLoading}
                     onClick={() => { setEditorDrafts({}); setDraftExpectedRevision(inlineEditor.data?.revision);
                         setDraftExpectedArtifactRevisions(inlineEditor.data?.artifact_revisions); setDocumentEditing(true) }}>编辑文档</Button>
+            <Button icon={<UploadOutlined/>} disabled>上传需求文档</Button>
             <Tooltip title={requirementsDownloadUnavailable ? "需求文档尚未生成，请完成生成流程后再下载" : "下载第三方测试需求 DOCX"}><Button icon={<DownloadOutlined/>}
                     disabled={interactionLocked || generationActive || requirementsDownloadUnavailable} loading={downloadRequirements.isPending}
                     onClick={() => downloadRequirements.mutate()}>下载需求文档</Button></Tooltip>
-            <Dropdown trigger={["click"]} placement="bottomRight" menu={{items: [{
+            <Dropdown trigger={["click"]} placement="bottomRight" menu={{items: [...(isMatrix ? [] : [{
                 key: "reviews", icon: pendingCount ? undefined : <CheckCircleFilled className="review-menu-complete"/>,
                 label: <span className="review-menu-label"><span>评审中心</span>
                     {pendingCount ? <Tag color="orange">待评 {pendingCount}</Tag> : <span className="review-menu-complete">已完成</span>}</span>,
                 disabled: interactionLocked || generationActive,
                 onClick: () => { setPendingAttention(false); setReviewCenterOpen(true) }
-            }, {
+            }]), {
                 key: "diff", label: <BrowseLink to={`/projects/${id}/requirement-diff`} disabled={interactionLocked || generationActive}>变更分析</BrowseLink>, disabled: interactionLocked || generationActive
-            }]}}><Button icon={<EllipsisOutlined/>} disabled={interactionLocked}>更多</Button></Dropdown>
+            }]}}><Button icon={<EllipsisOutlined/>} disabled={interactionLocked} aria-label="更多操作"/></Dropdown>
         </> : <>
             <Button disabled={interactionLocked} onClick={() => { stopEditActivity(); clearEditingDraft() }}>放弃修改</Button>
             <Button type="primary" className="phase2-save-button" icon={<SaveOutlined/>} loading={saveInlineEdit.isPending || rebuilding}
@@ -1495,33 +1601,45 @@ function Review() {
         </>}</Space>
     </div>;
     const confirmLeavingEditor = () => !documentEditing || window.confirm("有表单仍未提交，确定要离开当前页面吗？");
-    return <Shell projectName={data.data?.project.name} backTooltip={data.data?.project.name ? `返回「${data.data.project.name}」的生成进度` : undefined} className="review-shell" backTo={`/projects/${id}`} backLabel="返回生成进度" beforeLeave={confirmLeavingEditor}>{reviewMessageContext}
+    return <Shell projectName={data.data?.project.name} backTooltip={data.data?.project.name ? `返回「${data.data.project.name}」的生成进度` : undefined} className="review-shell" hideHeader={embedded} backTo={`/projects/${id}`} backLabel="返回生成进度" beforeLeave={confirmLeavingEditor}>{reviewMessageContext}
         {requestedChapter && !validRequestedChapter && <Alert className="phase2-generation-banner" type="warning" showIcon
             message="无法识别指定的测试需求章节" description="已显示当前可用的第一个章节。"/>}
         {requestedChapter && validRequestedChapter && !requestedChapterAvailable && <Alert className="phase2-generation-banner" type="info" showIcon
             message={`第 ${requestedChapter} 章仍在生成`} description="章节发布后页面会自动定位到相应内容。"/>}
         {generationActive && <Alert className="phase2-generation-banner" type="info" showIcon
             message="测试需求仍在生成，当前内容会持续更新"
-            description={generationFinalizing ? "正在汇总最终文档，暂时无法保存修改。" : "已完成章节可以查看和编辑；评审、下载与变更分析将在生成完成后开放。"}/>}<Layout className="review trace-review">
+            description={generationFinalizing ? "正在汇总最终文档，暂时无法保存修改。" :
+                isMatrix ? "已完成章节可以查看和编辑，下载与变更分析将在生成完成后开放。" :
+                    "已完成章节可以查看和编辑，评审、下载与变更分析将在生成完成后开放。"}/>}<Layout className="review trace-review">
+        <div className="workbench-summary">
+            <div className="workbench-summary-copy"><strong>原始输入与测试需求双向追溯对比</strong>
+                <span>测试需求 <b>{requirementItems.length}</b> 项 · 关联动态用例 <b className="workbench-green">0</b> 个</span>
+            </div>
+            <div className="workbench-summary-actions">
+                <span className="workbench-coverage"><ClockCircleOutlined/> 双向追溯覆盖率： <b className="workbench-green">{coverage}</b></span>
+                <div className="workbench-view"><Button icon={<LayoutOutlined/>} type="text" aria-pressed="true">双栏对照</Button>
+                    <Button icon={<ApartmentOutlined/>} type="text" disabled>追踪拓扑图</Button></div>
+            </div>
+        </div>
         <div className="review-splitter-reset review-main-reset" onDoubleClick={event => {
             if ((event.target as HTMLElement).closest(".review-splitter-reset") === event.currentTarget && (event.target as HTMLElement).closest(".ant-splitter-bar")) {
-                setMainSizes(["50%", "50%"]);
-                localStorage.removeItem(splitStorageKey("main"))
+                setMainSizes(defaultMainSizes);
+                localStorage.removeItem(splitStorageKey(splitName))
             }
         }}>
-            <Splitter className="review-main-splitter" onResize={setMainSizes}
-                      onResizeEnd={persist("main", setMainSizes, 80, true)}>
-                <Splitter.Panel size={mainSizes?.[0]} defaultSize="50%" min={0}
+            <Splitter key={splitName} className="review-main-splitter" onResize={setMainSizes}
+                      onResizeEnd={persist(splitName, setMainSizes, 80, true)}>
+                <Splitter.Panel size={mainSizes?.[0]} defaultSize={defaultMainSizes[0]} min={0}
                                 collapsible={{end: true, showCollapsibleIcon: true}}>
-                    {workspace("source", sourceDirectory, sourceDocument)}
+                    {workspace("source", sourceDirectory, sourceDocument, sourceToolbar)}
                 </Splitter.Panel>
-                <Splitter.Panel size={mainSizes?.[1]} defaultSize="50%" min={0}
+                <Splitter.Panel size={mainSizes?.[1]} defaultSize={defaultMainSizes[1]} min={0}
                                 collapsible={{start: true, showCollapsibleIcon: true}}>
                     {workspace("requirement", requirementDirectory, requirementDocument, requirementToolbar)}
                 </Splitter.Panel>
             </Splitter>
         </div>
-        <EvaluationWindow open={evalOpen} loading={saveReview.isPending}
+        <EvaluationWindow open={!isMatrix && evalOpen} loading={saveReview.isPending}
                           subject={evaluationTarget ? `${evaluationTarget.number ? `${evaluationTarget.number} ` : ""}${evaluationTarget.title}` : undefined}
                           subjectHref={evaluationTargetId ? requirementHref(evaluationTargetId) : undefined}
                           onSubjectClick={evaluationTargetId ? () => gotoRequirement(evaluationTargetId) : undefined}
@@ -1664,7 +1782,7 @@ function Review() {
             message="发布成功但有警告" description={<><div>跳过操作数：{publicationWarnings.skippedCount}</div><ul>{publicationWarnings.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></>}/>
         }
         {saveInlineEdit.error && <Alert type="error" showIcon message="提交失败" description={saveInlineEdit.error.message}/>}
-        <Drawer className="review-center-drawer" width={520} title="评审中心" open={reviewCenterOpen}
+        <Drawer className="review-center-drawer" width={520} title="评审中心" open={!isMatrix && reviewCenterOpen}
                 onClose={() => setReviewCenterOpen(false)}
                 footer={<div className="review-center-footer">
                     {pendingCount > 0 && <div className="review-center-export-hint">

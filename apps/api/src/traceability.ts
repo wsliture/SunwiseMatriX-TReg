@@ -31,7 +31,7 @@ export class TraceabilityService {
             runId: run.id, status: run.status, currentStage: run.currentStage,
             completedStages: run.completedStages, progress: run.progress
         } : null;
-        return {project: {id: project.id, name: project.name, status: project.status}, documents, requirements, links,
+        return {project: {id: project.id, name: project.name, status: project.status, source: project.source}, documents, requirements, links,
             phase2Document, generation}
     }
 

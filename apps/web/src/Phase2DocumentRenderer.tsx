@@ -3,6 +3,7 @@ import {createElement, useCallback, useEffect, useRef, useState} from "react";
 import {Alert, Button, Input, Modal, Popconfirm, Select, Tag, Tooltip} from "antd";
 import {AuditOutlined, DeleteOutlined, EditOutlined, PlusOutlined, QuestionCircleOutlined} from "@ant-design/icons";
 import type {Phase2Block, Phase2Chapter, Phase2EditBinding, Phase2ReferenceOperation, Phase2RequirementOperation, Phase2TableOperation, Phase2TextPart, RequirementDiffAnnotation, SourceRefOption, SourceTableOption, TraceLink} from "./api";
+import {workbenchChapterGroups} from "./workbenchChapterGroups";
 import {SortableTableList} from "./SortableTableList";
 import {chapterWarningForBlock, type ChapterWarningPresentation} from "./chapterWarning";
 
@@ -16,7 +17,9 @@ type Props = {
     reviewScores?: Record<string, number>;
     onSource: (link: TraceLink) => void;
     sourceHref?: (link: TraceLink) => string;
-    onEvaluate: (targetId: string) => void;
+    onEvaluate?: (targetId: string) => void;
+    hideTitle?: boolean;
+    workbenchRequirementIds?: ReadonlySet<string>;
     editing?: boolean;
     drafts?: Record<string, unknown>;
     onDraft?: (binding: Phase2EditBinding, value: unknown) => void;
@@ -51,14 +54,15 @@ const tableOption = (values: SourceTableOption[] | undefined, key: string) => {
     return index.get(key)
 };
 
-function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false, editing, binding, onEditSources, drafts, availableSourceRefs, annotation}: {
+function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false, showLocate = false, compact = false, editing, binding, onEditSources, drafts, availableSourceRefs, annotation}: {
     targetId?: string;
     links: TraceLink[];
     onSource: (link: TraceLink) => void;
     sourceHref?: (link: TraceLink) => string;
-    inline?: boolean; editing?: boolean; binding?: Phase2EditBinding; onEditSources?: (binding: Phase2EditBinding) => void;
+    inline?: boolean; showLocate?: boolean; compact?: boolean; editing?: boolean; binding?: Phase2EditBinding; onEditSources?: (binding: Phase2EditBinding) => void;
     drafts?: Record<string, unknown>; availableSourceRefs?: SourceRefOption[]; annotation?: RequirementDiffAnnotation
 }) {
+    const [expanded, setExpanded] = useState(false);
     if (!targetId && !(editing && binding)) return null;
     const values = [...new Map(links.filter(link => link.targetNodeId === targetId)
         .map(link => [link.sourceNodeId, link])).values()];
@@ -66,10 +70,15 @@ function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false
     const draftRefs = hasDraft ? (drafts?.[binding!.edit_key] as string[] || []) : undefined;
     const diffRefs = annotation?.sourceRefs;
     if (!values.length && !hasDraft && !diffRefs?.length && !annotation?.changedFields?.includes("sourceRefs") && !(editing && binding)) return null;
+    const collapse = compact && !editing && values.length > 4;
+    const visibleLinks = collapse && !expanded ? values.slice(0, 4) : values;
     const Wrapper = inline ? "span" : "div";
     const openEditor = () => editing && binding && onEditSources?.(binding);
     const counterpart = new Set(annotation?.counterpartSourceRefs || []);
     const linkByRef = new Map(values.map(link => [link.sourceNode.sourceRef, link]));
+    const linkLabel = (link: TraceLink) => compact && link.sourceNode.number
+        ? link.sourceNode.sourceRef || link.sourceNode.number
+        : [link.sourceNode.document?.name.replace(/\.docx$/i, ""), link.sourceNode.number || link.sourceNode.title].filter(Boolean).join(" ");
     const diffColor = (sourceRef: string) => counterpart.has(sourceRef) ? "blue" : annotation?.side === "before" ? "red" : "green";
     return <Wrapper className={inline ? "trace-source-links trace-source-links-inline" : "trace-source-links trace-source-links-block"}>
         <span className={`trace-source-label${editing && binding ? " phase2-editable-source" : ""}`} onClick={openEditor}>追溯来源：</span>
@@ -84,10 +93,15 @@ function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false
                 {link && sourceHref ? <BrowseLink to={sourceHref(link)} onFollow={() => onSource(link)}>{`${link.sourceNode.document?.name?.replace(/\.docx$/i, "") || ""} ${link.sourceNode.number || link.sourceNode.title}`.trim()}</BrowseLink> : sourceRef}
                 {changed ? `（${annotation?.side === "before" ? "删除" : "新增"}）` : ""}
             </Tag>
-        }) : values.map(link => <Tag color="blue" key={link.id} className={editing && binding ? "phase2-editable-source" : ""} onClick={editing && binding ? openEditor : undefined}>
-            {editing && binding || !sourceHref ? <span>{link.sourceNode.document?.name.replace(/\.docx$/i, "")} {link.sourceNode.number || link.sourceNode.title}</span> :
-                <BrowseLink to={sourceHref(link)} onFollow={() => onSource(link)}>{link.sourceNode.document?.name.replace(/\.docx$/i, "")} {link.sourceNode.number || link.sourceNode.title}</BrowseLink>}
+        }) : visibleLinks.map(link => <Tag title={link.sourceNode.document?.name} color="blue" key={link.id} className={editing && binding ? "phase2-editable-source" : ""} onClick={editing && binding ? openEditor : undefined}>
+            {editing && binding || !sourceHref ? <span>{linkLabel(link)}</span> :
+                <BrowseLink to={sourceHref(link)} onFollow={() => onSource(link)}>{linkLabel(link)}</BrowseLink>}
         </Tag>)}
+        {collapse && <button type="button" className="trace-source-expand" aria-expanded={expanded}
+            onClick={() => setExpanded(value => !value)}>{expanded ? "收起" : `展开其余 ${values.length - 4} 项`}</button>}
+        {!editing && showLocate && sourceHref && values.length > 0 &&
+            <BrowseLink className="trace-source-locate" to={sourceHref(values[0])}
+                onFollow={() => onSource(values[0])}>定位源文档</BrowseLink>}
         {diffRefs?.length === 0 && annotation?.changedFields?.includes("sourceRefs") && <Tag>无</Tag>}
     </Wrapper>
 }
@@ -221,7 +235,7 @@ function DiffText({annotation, businessId}: {annotation: RequirementDiffAnnotati
         {visible.map((segment, index) => <span key={index} className={segment.type === "DELETE" ? "diff-text-delete" : segment.type === "INSERT" ? "diff-text-insert" : undefined}>{segment.text}</span>)}</>
 }
 
-function Block({block, links, activeId, mode = "review", annotation, diffAnnotationsByNode, selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, availableTables, availableSourceRefs, chapterWarning}: {
+function Block({block, links, activeId, mode = "review", annotation, diffAnnotationsByNode, selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, availableTables, availableSourceRefs, chapterWarning, headingFooter, workbench}: {
     block: Phase2Block;
     links: TraceLink[];
     activeId?: string;
@@ -243,6 +257,8 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
     availableTables?: SourceTableOption[];
     availableSourceRefs?: SourceRefOption[];
     chapterWarning?: ChapterWarningPresentation;
+    headingFooter?: boolean;
+    workbench?: boolean;
 }) {
     const [requirementModalOpen, setRequirementModalOpen] = useState(false);
     const [newRequirement, setNewRequirement] = useState({content: "", related: "", suffix: "", sourceRefs: [] as string[]});
@@ -297,7 +313,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
         "data-requirement-id": anchorId,
         ...(annotation ? {"data-diff-anchor": `entity-${annotation.entityUid}`, "data-entity-uid": annotation.entityUid} : {})
     } : {};
-    const active = mode === "review" && block.anchorId === activeId ? " phase2-target-highlight" : annotation?.entityUid === selectedEntityUid ? " diff-target-selected" : "";
+    const active = mode === "review" && activeId && block.anchorId === activeId ? " phase2-target-highlight" : selectedEntityUid && annotation?.entityUid === selectedEntityUid ? " diff-target-selected" : "";
     const diffClass = annotation?.nodeType === "requirement"
         ? ` diff-target diff-target-${annotation.type.toLowerCase()} diff-side-${annotation.side}`
         : annotation ? " diff-target" : "";
@@ -442,9 +458,12 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
     if (editing && block.selectionEditKey && Object.prototype.hasOwnProperty.call(drafts || {}, block.selectionEditKey)) return null;
     if (block.type === "heading") {
         const headingName = `h${Math.min(Math.max(block.level || 1, 1), 5)}`;
+        const numbered = workbench && !editing && !block.parts?.length ? block.text?.match(/^(\d+(?:\.\d+)*)\s+(.+)$/) : undefined;
         return <section {...anchorProps} className={`phase2-heading-block${active}${diffClass}`}>
             <div className="phase2-heading-line"><div className="phase2-heading-title">
-                {createElement(headingName, null, renderParts(block.parts, block.text, {editing, drafts, onDraft, annotation}))}
+                {createElement(headingName, null, numbered
+                    ? <><span className="workbench-heading-number">{numbered[1]}</span> {numbered[2]}</>
+                    : renderParts(block.parts, block.text, {editing, drafts, onDraft, annotation}))}
                 {chapterWarning && <Tooltip overlayClassName="phase2-warning-tooltip" title={<div className="phase2-warning-tooltip-content">
                     {chapterWarning.warnings.length > 0 && <div className="phase2-warning-tooltip-section"><strong>本章已容错完成</strong>
                         <div>跳过操作数：{chapterWarning.skippedCount}</div>
@@ -459,16 +478,18 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
                     <span className="phase2-warning-help" tabIndex={0} role="img" aria-label="查看警告和待确认问题"><QuestionCircleOutlined/></span>
                 </Tooltip>}
             </div>
-                <div className="phase2-heading-actions">{mode === "review" && block.evaluable && block.anchorId &&
+                <div className="phase2-heading-actions">{mode === "review" && onEvaluate && block.evaluable && block.anchorId &&
                     <Button type="primary" icon={<AuditOutlined/>} className="evaluation-trigger"
                             disabled={readOnly || evaluationDisabled} onClick={() => onEvaluate(block.anchorId!)}>
                         内容质量评估{reviewScores?.[block.anchorId] !== undefined ? ` · 已评 ${reviewScores[block.anchorId].toFixed(2)}` : ""}
                     </Button>}</div></div>
-            <TraceSourceLinks targetId={block.anchorId} links={links} onSource={onSource} sourceHref={sourceHref} editing={editing} binding={block.sourceBinding} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={annotation}/>
+            {!headingFooter && <TraceSourceLinks targetId={block.anchorId} links={links} onSource={onSource} sourceHref={sourceHref}
+                compact={workbench} editing={editing} binding={block.sourceBinding} onEditSources={onEditSources} drafts={drafts}
+                availableSourceRefs={availableSourceRefs} annotation={annotation}/>}
         </section>
     }
-    if (block.type === "paragraph") return <div {...anchorProps} className={`phase2-paragraph${active}${diffClass}${pendingRequirementDelete ? " phase2-requirement-pending-delete" : ""}`}>
-        <p>{annotation && block.businessId && annotation.nodeType === "requirement" ? <DiffText annotation={annotation} businessId={block.businessId}/> : renderParts(block.parts, block.text, {editing: editing && !pendingRequirementDelete, drafts, onDraft, annotation})}<TraceSourceLinks targetId={block.anchorId} links={links} onSource={onSource} sourceHref={sourceHref} inline editing={editing && !pendingRequirementDelete} binding={block.sourceBinding} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={annotation}/>
+    if (block.type === "paragraph") return <div {...anchorProps} data-requirement={Boolean(block.requirementKey) || undefined} className={`phase2-paragraph${active}${diffClass}${pendingRequirementDelete ? " phase2-requirement-pending-delete" : ""}`}>
+        <p>{annotation && block.businessId && annotation.nodeType === "requirement" ? <DiffText annotation={annotation} businessId={block.businessId}/> : renderParts(block.parts, block.text, {editing: editing && !pendingRequirementDelete, drafts, onDraft, annotation})}<TraceSourceLinks targetId={block.anchorId} links={links} onSource={onSource} sourceHref={sourceHref} inline compact={workbench} showLocate={mode === "review"} editing={editing && !pendingRequirementDelete} binding={block.sourceBinding} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={annotation}/>
             {editing && block.requirementKey && block.requirementBinding && <Button className="phase2-requirement-delete" type="text" danger size="small" icon={<DeleteOutlined/>}
                 onClick={() => onRequirementOperation?.({container_key: block.requirementBinding!.container_key, operation: "delete_requirement", requirement_key: block.requirementKey})}>{pendingRequirementDelete ? "撤销删除" : "删除 TR"}</Button>}</p></div>;
     if (block.type === "list") return <div className="phase2-list">{block.items?.map((item, index) => <p
@@ -537,7 +558,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
                 const requirementPendingDelete = Boolean(requirementKey && (requirementOperations || []).some(item =>
                     item.operation === "delete_requirement" && item.requirement_key === requirementKey));
                 const rowAnnotation = diffAnnotationsByNode?.get(rowId || "");
-                const rowActive = mode === "review" && rowId === activeId ? "phase2-target-highlight " : rowAnnotation?.entityUid === selectedEntityUid ? "diff-target-selected " : "";
+                const rowActive = mode === "review" && activeId && rowId === activeId ? "phase2-target-highlight " : selectedEntityUid && rowAnnotation?.entityUid === selectedEntityUid ? "diff-target-selected " : "";
                 const rowDiff = rowAnnotation ? `diff-target diff-target-${rowAnnotation.type.toLowerCase()} diff-side-${rowAnnotation.side} ` : "";
                 return <tr key={rowIndex} id={rowId ? `requirement-${rowId}` : undefined} data-requirement-id={rowId} data-diff-anchor={rowAnnotation ? `entity-${rowAnnotation.entityUid}` : undefined} data-entity-uid={rowAnnotation?.entityUid}
                            className={`${rowActive}${rowDiff}${pendingDelete ? "phase2-table-pending-delete " : ""}${requirementPendingDelete ? "phase2-requirement-pending-delete " : ""}${added ? "phase2-table-pending-add " : ""}${structuralRows.has(rowIndex) ? annotation?.side === "before" ? "diff-structure-row-delete" : "diff-structure-row-insert" : ""}`.trim() || undefined}>{row.map((cell, index) => {
@@ -556,7 +577,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
                         values[rowIndex] = value;
                         onTableOperation?.({...addedColumn, initial_value: {...draft, values}})
                     }}/> : block.cellBindings?.[rowIndex]?.[index] ? <EditablePart part={{text: cell, editable: true, binding: block.cellBindings[rowIndex][index]!}} editing={editing && !requirementPendingDelete && !columnPendingDelete} drafts={drafts} onDraft={onDraft} tableCell annotation={annotation}/> : cell}{index === 1 && rowId ?
-                        <TraceSourceLinks targetId={rowId} links={links} onSource={onSource} sourceHref={sourceHref} inline editing={editing && !requirementPendingDelete} binding={block.rowSourceBindings?.[rowIndex]} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={rowAnnotation}/> : null}
+                        <TraceSourceLinks targetId={rowId} links={links} onSource={onSource} sourceHref={sourceHref} inline compact={workbench} editing={editing && !requirementPendingDelete} binding={block.rowSourceBindings?.[rowIndex]} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={rowAnnotation}/> : null}
                         {editing && !added && index === row.length - 1 && block.rowRequirementKeys?.[rowIndex] && block.requirementBinding && (
                             <Button className="phase2-table-row-delete" type="text" danger size="small" title={requirementPendingDelete ? "撤销删除" : "删除TR"} icon={<DeleteOutlined/>}
                                 onClick={() => onRequirementOperation?.({container_key: block.requirementBinding!.container_key, operation: "delete_requirement", requirement_key: block.rowRequirementKeys![rowIndex]})}>{requirementPendingDelete ? "撤销" : ""}</Button>
@@ -575,7 +596,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
     </div>
 }
 
-export function Phase2DocumentRenderer({chapters, links, activeId, mode = "review", diffAnnotations = [], selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, interactionLocked, availableTables, availableSourceRefs}: Props) {
+export function Phase2DocumentRenderer({chapters, links, activeId, mode = "review", diffAnnotations = [], selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, hideTitle, workbenchRequirementIds, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, interactionLocked, availableTables, availableSourceRefs}: Props) {
     const documentRef = useRef<HTMLElement>(null);
     useEffect(() => {
         if (interactionLocked && documentRef.current?.contains(document.activeElement)) (document.activeElement as HTMLElement)?.blur()
@@ -597,15 +618,31 @@ export function Phase2DocumentRenderer({chapters, links, activeId, mode = "revie
         return direct?.nodeType === "requirement" || direct && block.sourceBinding && direct.changedFields?.includes("sourceRefs") ? direct : undefined
     };
     return <article ref={documentRef} className={`phase2-document${interactionLocked ? " phase2-interaction-locked" : ""}`} aria-disabled={interactionLocked || undefined} {...(interactionLocked ? {inert: true} : {})}>
-        <header><h1>第三方测试需求</h1></header>
-        {chapters.map(chapter => <div className="phase2-chapter" data-artifact={chapter.artifact} key={chapter.artifact}>
-            {chapter.blocks.map((block, index) => <Block key={`${chapter.artifact}-${index}`} block={block}
+        {!hideTitle && <header><h1>第三方测试需求</h1></header>}
+        {chapters.map(chapter => {
+            const renderBlock = (block: Phase2Block, index: number, headingFooter = false) => <Block key={index} block={block} workbench={Boolean(workbenchRequirementIds)} headingFooter={headingFooter}
                                                          chapterWarning={chapterWarningForBlock(chapter, index)}
                                                          links={links} activeId={activeId} mode={mode} annotation={annotationForBlock(block)} diffAnnotationsByNode={annotationsByNode} selectedEntityUid={selectedEntityUid} reviewScores={reviewScores}
                                                          onSource={onSource} sourceHref={sourceHref} onEvaluate={onEvaluate} editing={editing} drafts={drafts} onDraft={onDraft} onEditSources={onEditSources} onEditTables={onEditTables} tableOperations={tableOperations} onTableOperation={onTableOperation}
                                                          requirementOperations={requirementOperations} onRequirementOperation={onRequirementOperation}
                                                          referenceOperations={referenceOperations} onReferenceOperation={onReferenceOperation}
                                                          onEditActivityEnd={onEditActivityEnd}
-                                                         readOnly={readOnly} evaluationDisabled={evaluationDisabled} availableTables={availableTables} availableSourceRefs={availableSourceRefs}/>)}</div>)}
+                                                         readOnly={readOnly} evaluationDisabled={evaluationDisabled} availableTables={availableTables} availableSourceRefs={availableSourceRefs}/>;
+            return <div className="phase2-chapter" data-artifact={chapter.artifact} key={chapter.artifact}>
+                {workbenchRequirementIds ? workbenchChapterGroups(chapter).map(({start, end, card}) => {
+                    const blocks = chapter.blocks.slice(start, end);
+                    const heading = blocks[0];
+                    const footer = card && !editing && heading?.type === "heading" && Boolean(heading.anchorId);
+                    const ids = new Set(blocks.flatMap(block => [block.anchorId, ...(block.rowAnchorIds || [])]));
+                    const count = [...ids].filter(id => id && workbenchRequirementIds.has(id)).length;
+                    return <section key={start} className={card ? "workbench-section-card" : "workbench-section-intro"}>
+                        {card && count > 0 && <span className="workbench-section-count">{count} 项 TR</span>}
+                        {blocks.map((block, offset) => renderBlock(block, start + offset, footer && offset === 0))}
+                        {footer && <TraceSourceLinks targetId={heading.anchorId} links={links} onSource={onSource}
+                            sourceHref={sourceHref} compact showLocate/>}
+                    </section>
+                }) : chapter.blocks.map((block, index) => renderBlock(block, index))}
+            </div>
+        })}
     </article>
 }

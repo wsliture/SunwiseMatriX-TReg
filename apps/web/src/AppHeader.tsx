@@ -50,8 +50,8 @@ export function AppHeader({backTo, backLabel = "返回项目", actions, beforeLe
         key: `settings:${tab}`, ...settingPresentation[tab]
     }));
     return <><Layout.Header className="header"><HeaderBrand beforeLeave={beforeLeave}/>{backTo &&
-        <Tooltip title={backTooltip} trigger={["hover", "focus"]}><span className="header-back"><BrowseButton ghost icon={<ArrowLeftOutlined/>} to={backTo} beforeLeave={beforeLeave}>{backLabel}</BrowseButton></span></Tooltip>}{projectName && <Tooltip title={projectName} trigger={["hover", "focus"]}><span className="header-project" tabIndex={0}>当前项目：{projectName}</span></Tooltip>}<span className="grow"/>{actions}<Tooltip title="下载使用手册">
-        <Button ghost shape="circle" aria-label="下载使用手册" icon={<QuestionCircleOutlined/>}
+        <Tooltip title={backTooltip} trigger={["hover", "focus"]}><span className="header-back"><BrowseButton icon={<ArrowLeftOutlined/>} to={backTo} beforeLeave={beforeLeave}>{backLabel}</BrowseButton></span></Tooltip>}{projectName && <Tooltip title={projectName} trigger={["hover", "focus"]}><span className="header-project" tabIndex={0}>当前项目：{projectName}</span></Tooltip>}<span className="grow"/>{actions}<Tooltip title="下载使用手册">
+        <Button shape="circle" aria-label="下载使用手册" icon={<QuestionCircleOutlined/>}
                 href="/manuals/Matrix-Req-Manager用户使用手册.pdf"
                 download="SunwiseMatriX TR用户使用手册.pdf"/>
     </Tooltip>{user?.service ? <span>{user.username}</span> : <Dropdown placement="bottomRight" trigger={["click"]} menu={{
@@ -63,7 +63,7 @@ export function AppHeader({backTo, backLabel = "返回项目", actions, beforeLe
             if (key === "logout") void logout();
             else if (key.startsWith("settings:")) openSettings(key.slice(9) as SettingsTab)
         }
-    }}><Button ghost shape="circle" className="account-menu-trigger" aria-label="用户菜单">
+    }}><Button shape="circle" className="account-menu-trigger" aria-label="用户菜单">
         <Avatar size={30} icon={<UserOutlined/>}/>
     </Button></Dropdown>}</Layout.Header><SettingsModal open={settingsOpen} activeTab={settingsTab} user={user}
         onTabChange={setSettingsTab} onClose={() => setSettingsOpen(false)} beforeLeave={beforeLeave}/></>
