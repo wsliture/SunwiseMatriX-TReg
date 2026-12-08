@@ -12,3 +12,14 @@ export function diffFacetSummary(changes: RequirementChange[], original: Record<
         TRACE_CHANGED: changes.filter(change => changeMatchesKind(change, "TRACE_CHANGED")).length,
         TABLE_CHANGED: changes.filter(change => changeMatchesKind(change, "TABLE_CHANGED")).length}
 }
+
+export function isScopeChapter(artifact?: string, number?: string) {
+    return artifact ? artifact === "chapter1-scope.json" : /^1(?:\.|$)/.test(number || "")
+}
+
+export function isScopeOnlyChange(change: RequirementChange) {
+    const nodes = [change.before, change.after].filter(node => node !== undefined && node !== null);
+    return nodes.length
+        ? nodes.every(node => isScopeChapter(node.artifact, node.number))
+        : isScopeChapter(undefined, change.chapterNumber)
+}

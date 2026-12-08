@@ -114,8 +114,8 @@ export class Phase2EditsService {
     async createBatch(projectId: string, user: {id: string; role: string}, body: any) {
         if (!( ["ADMIN", "REVIEWER"] as string[]).includes(user.role)) throw new ForbiddenException("当前角色没有编辑权限");
         if (typeof body.expected_revision !== "string" || !body.expected_revision) throw new BadRequestException("expected_revision不能为空");
+        if (body.version_name !== undefined && typeof body.version_name !== "string") throw new BadRequestException("version_name必须为字符串");
         const versionName = typeof body.version_name === "string" ? body.version_name.trim() : "";
-        if (!versionName) throw new BadRequestException("版本名称不能为空");
         if (versionName.length > 50) throw new BadRequestException("版本名称不能超过50个字符");
         const changes = Array.isArray(body.changes) ? body.changes : [], tableOperations = Array.isArray(body.table_operations) ? body.table_operations : [],
             requirementOperations = Array.isArray(body.requirement_operations) ? body.requirement_operations : [], referenceOperations = Array.isArray(body.reference_operations) ? body.reference_operations : [];

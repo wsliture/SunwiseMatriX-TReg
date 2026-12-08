@@ -18,8 +18,12 @@ function envelope(result: {accepted: boolean; jumpUrl?: string; reason?: string;
     return {success: true, message: "", code: 200, result};
 }
 
+function reviewPath(projectId: string) {
+    return `/projects/${encodeURIComponent(projectId)}/review`;
+}
+
 function accepted(projectId: string) {
-    return envelope({accepted: true, jumpUrl: `/projects/${projectId}`});
+    return envelope({accepted: true, jumpUrl: reviewPath(projectId)});
 }
 
 function reject(field: string, reason: string) {
@@ -154,7 +158,7 @@ export class MatrixPlanningController {
                 if (duplicate) return accepted(duplicate.projectId);
                 response = await start(`${name.slice(0, 61)} (${id})`);
             }
-            committed = response.result.jumpUrl === `/projects/${id}`;
+            committed = response.result.jumpUrl === reviewPath(id);
             return response;
         } catch (error) {
             if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

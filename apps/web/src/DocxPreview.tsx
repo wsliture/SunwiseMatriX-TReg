@@ -183,7 +183,8 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
         container.current.querySelectorAll(".source-highlight").forEach(item => item.classList.remove("source-highlight"));
         if (!activeNodeId) return;
         const target = container.current.querySelector<HTMLElement>(`[data-source-node-id="${CSS.escape(activeNodeId)}"]`);
-        target?.classList.add("source-highlight");
+        const highlight = target?.closest(".source-reader-section") ?? target;
+        highlight?.classList.add("source-highlight");
         target?.scrollIntoView({behavior: "smooth", block: "center"})
     }, [activeNodeId, loading, navigationKey, reading]);
     useEffect(() => {

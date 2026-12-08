@@ -2,18 +2,17 @@ import {useProjectPageTitle} from "./projectPageTitle";
 import {createDiffScrollSync, isScrollKey} from "./diffScroll";
 import {BrowseButton, BrowseLink, pageHref, reviewHref} from "./navigation";
 import {useEffect, useMemo, useRef} from "react";
-import {Alert, Button, Empty, Input, Segmented, Select, Space, Spin, Tag} from "antd";
-import {ArrowLeftOutlined, ArrowRightOutlined, DownloadOutlined, HistoryOutlined, SwapOutlined} from "@ant-design/icons";
+import {Alert, Button, Empty, Segmented, Select, Spin} from "antd";
+import {ArrowLeftOutlined, HistoryOutlined, SwapOutlined} from "@ant-design/icons";
 import {useQuery} from "@tanstack/react-query";
 import {useLocation, useParams, useSearchParams} from "react-router-dom";
-import {api, downloadApi, saveDownload, type Phase2Chapter, type Project, type RequirementChange, type RequirementDiff as Diff, type RequirementDiffAnnotation, type RequirementRevision, type TraceLink} from "./api";
+import {api, type Phase2Chapter, type Project, type RequirementChange, type RequirementDiff as Diff, type RequirementDiffAnnotation, type RequirementRevision, type TraceLink} from "./api";
 import {Phase2DocumentRenderer} from "./Phase2DocumentRenderer";
-import {revisionTime, revisionTitle} from "./revisionDisplay";
-import {changeMatchesKind, diffFacetSummary} from "./diffFilters";
+import {countRevisionRequirements, newerRevisionId, revisionTime} from "./revisionDisplay";
+import {changeMatchesKind, diffFacetSummary, isScopeChapter, isScopeOnlyChange} from "./diffFilters";
 import {AppHeader} from "./AppHeader";
 
 const LABEL: Record<string, string> = {ADDED: "新增", DELETED: "删除", MODIFIED: "修改", MOVED: "移动", RENUMBERED: "重编号", TRACE_CHANGED: "追溯变化", TABLE_CHANGED: "表格变化"};
-const COLOR: Record<string, string> = {ADDED: "green", DELETED: "red", MODIFIED: "blue", MOVED: "purple", RENUMBERED: "magenta", TRACE_CHANGED: "orange", TABLE_CHANGED: "cyan"};
 const CHAPTER_BY_ARTIFACT: Record<string, string> = {
     "chapter1-scope.json": "1 范围", "chapter2-system-overview.json": "2 系统概述", "hardware-interface-model.json": "3.1 硬件接口",
     "functional-test-content.json": "4.1 功能测试", "functional-other-content.json": "4.1 功能测试",
@@ -30,16 +29,39 @@ const fieldLabel = (field: string) => {
     const normalized = field.startsWith("content.") ? field.slice(8).split(".")[0].split("[")[0] : field;
     return FIELD_LABEL[field] || FIELD_LABEL[normalized] || normalized.replaceAll("_", " ")
 };
-const chapterLabel = (change: RequirementChange) => {
-    const node = change.after || change.before;
+const displayChangeNode = (change: RequirementChange, hideScope: boolean) =>
+    hideScope ? [change.after, change.before].find(node => node && !isScopeChapter(node.artifact, node.number))
+        : change.after || change.before;
+const chapterLabel = (change: RequirementChange, hideScope: boolean) => {
+    const node = displayChangeNode(change, hideScope);
     return node?.artifact && CHAPTER_BY_ARTIFACT[node.artifact] || change.chapterNumber || "其他变更"
 };
+
+function DiffVersionHeader({revision, chapters, newerId, side}: {
+    revision?: RequirementRevision;
+    chapters?: Phase2Chapter[];
+    newerId?: string;
+    side: "left" | "right";
+}) {
+    const newer = Boolean(newerId && newerId === revision?.id);
+    return <div className={`diff-pane-title diff-pane-title-${side}`}>
+        {revision && <>
+            <div className="diff-pane-version">
+                <time dateTime={revision.publishedAt || revision.createdAt || undefined}>{revisionTime(revision, true) || "—"}</time>
+                {chapters && <small>共 {countRevisionRequirements(chapters)} 项需求</small>}
+            </div>
+            {newerId && <span className={`diff-version-relation${newer ? " is-newer" : ""}`}>
+                {side === "left" ? "对比版本一" : "对比版本二"}
+            </span>}
+        </>}
+    </div>
+}
 
 export function RequirementDiffPage() {
     const location = useLocation();
     const {id = ""} = useParams(), [params, setParams] = useSearchParams();
     const fromId = params.get("from") || undefined, toId = params.get("to") || undefined,
-        kind = params.get("kind") || undefined, search = params.get("q") || "", onlyChanged = params.get("onlyChanged") === "true",
+        kind = params.get("kind") || undefined, onlyChanged = params.get("onlyChanged") === "true",
         selectedUid = params.get("entityUid") || undefined;
     const update = (values: Record<string, string | undefined>, replace = false) => setParams(current => {
         const next = new URLSearchParams(current);
@@ -48,6 +70,8 @@ export function RequirementDiffPage() {
     }, {replace});
     const leftPane = useRef<HTMLElement>(null), rightPane = useRef<HTMLElement>(null), scrollSync = useRef(createDiffScrollSync()), restoredLocation = useRef("");
     const project = useQuery({queryKey: ["project", id], queryFn: () => api<Project>(`/projects/${id}`)});
+    const inFrame = window.self !== window.top;
+    const hideScope = inFrame && project.data?.source === "MATRIX";
     useProjectPageTitle(project.data?.name, "版本对比");
     const revisions = useQuery({queryKey: ["requirement-revisions", id], queryFn: () => api<RequirementRevision[]>(`/projects/${id}/requirement-revisions`)});
     const invalidVersion = Boolean(revisions.data && ((fromId && !revisions.data.some(item => item.id === fromId)) || (toId && !revisions.data.some(item => item.id === toId))));
@@ -57,16 +81,35 @@ export function RequirementDiffPage() {
         queryFn: () => api<Diff>(`/projects/${id}/requirement-diff?from=${encodeURIComponent(actualFrom!)}&to=${encodeURIComponent(actualTo!)}`)});
     const left = useQuery({queryKey: ["revision-document", id, actualFrom], enabled: Boolean(actualFrom), queryFn: () => api<{chapters: Phase2Chapter[]; links: TraceLink[]}>(`/projects/${id}/requirement-revisions/${actualFrom}/document`)});
     const right = useQuery({queryKey: ["revision-document", id, actualTo], enabled: Boolean(actualTo), queryFn: () => api<{chapters: Phase2Chapter[]; links: TraceLink[]}>(`/projects/${id}/requirement-revisions/${actualTo}/document`)});
-    const visible = useMemo(() => (diff.data?.changes || []).filter(change => changeMatchesKind(change, kind) && (!search.trim() ||
-        `${change.before?.businessId || ""} ${change.before?.title || ""} ${change.after?.businessId || ""} ${change.after?.title || ""}`.toLowerCase().includes(search.trim().toLowerCase()))), [diff.data, kind, search]);
-    const facetSummary = useMemo(() => diffFacetSummary(diff.data?.changes || [], diff.data?.summary || {}), [diff.data]);
-    const selected = visible.find(item => item.entityUid === selectedUid), selectedIndex = selected ? visible.indexOf(selected) : -1;
-    const groups = useMemo(() => [...new Set(visible.map(chapterLabel))].map(chapter => ({chapter, items: visible.filter(item => chapterLabel(item) === chapter)})), [visible]);
+    const changesInScope = useMemo(() => (diff.data?.changes || [])
+        .filter(change => !hideScope || !isScopeOnlyChange(change)), [diff.data, hideScope]);
+    const visible = useMemo(() => changesInScope.filter(change => changeMatchesKind(change, kind)), [changesInScope, kind]);
+    const facetSummary = useMemo<Record<string, number>>(() => {
+        if (!hideScope) return diffFacetSummary(changesInScope, diff.data?.summary || {});
+        const counts: Record<string, number> = {};
+        for (const change of changesInScope) counts[change.type] = (counts[change.type] || 0) + 1;
+        return diffFacetSummary(changesInScope, counts)
+    }, [changesInScope, diff.data?.summary, hideScope]);
+    const hiddenSelection = hideScope && selectedUid &&
+        diff.data?.changes.some(change => change.entityUid === selectedUid && isScopeOnlyChange(change));
+    const selected = visible.find(item => item.entityUid === selectedUid);
+    const groups = useMemo(() => {
+        const labels = new Map<string, RequirementChange[]>();
+        for (const change of visible) {
+            const chapter = chapterLabel(change, hideScope);
+            if (!labels.has(chapter)) labels.set(chapter, []);
+            labels.get(chapter)!.push(change)
+        }
+        return Array.from(labels, ([chapter, items]) => ({chapter, items}))
+    }, [visible, hideScope]);
     const options = revisions.data?.map(item => ({
-        value: item.id, label: [revisionTime(item), revisionTitle(item)].filter(Boolean).join(" · ")
+        value: item.id, label: revisionTime(item, true) || item.versionLabel
     }));
     const changedArtifacts = new Set(visible.flatMap(item => [item.before?.artifact, item.after?.artifact]).filter(Boolean));
-    const chapters = (value?: {chapters: Phase2Chapter[]}) => !onlyChanged || !changedArtifacts.size ? value?.chapters || [] : (value?.chapters || []).filter(chapter => changedArtifacts.has(chapter.artifact));
+    const chapters = (value?: {chapters: Phase2Chapter[]}) => (value?.chapters || []).filter(chapter =>
+        (!hideScope || !isScopeChapter(chapter.artifact, chapter.number)) &&
+        (!onlyChanged || changedArtifacts.has(chapter.artifact)));
+    const emptyComparison = onlyChanged && diff.data && !visible.length;
     const annotations = (side: "before" | "after"): RequirementDiffAnnotation[] => visible.flatMap(change => {
         const node = side === "before" ? change.before : change.after;
         const changedValues = (change.leafChanges || []).map(item => side === "before" ? item.before : item.after).filter(value => typeof value === "string" || typeof value === "number").map(String);
@@ -96,7 +139,6 @@ export function RequirementDiffPage() {
         scrollTarget(leftPane.current, change, "before");
         scrollTarget(rightPane.current, change, "after");
     };
-    const adjacent = (offset: number) => visible.length ? visible[selectedIndex < 0 ? 0 : (selectedIndex + offset + visible.length) % visible.length] : undefined;
     useEffect(() => {
         // Restore each navigation once, after both documents render. Refetching data
         // must not take the viewport away from a reader who has started scrolling.
@@ -114,8 +156,11 @@ export function RequirementDiffPage() {
         // follower can arrive several frames later and must never feed back.
         scrollSync.current.sync(source, target);
     };
-    const download = async (revisionId?: string) => { if (!revisionId) return; const result = await downloadApi(`/projects/${id}/requirement-revisions/${revisionId}/docx`); saveDownload(result.blob, result.filename) };
-    if (revisions.isLoading) return <Spin fullscreen/>;
+    const fromRevision = diff.data?.from ?? revisions.data?.find(item => item.id === actualFrom);
+    const toRevision = diff.data?.to ?? revisions.data?.find(item => item.id === actualTo);
+    const newerId = newerRevisionId(fromRevision, toRevision);
+    const sourceHref = (link: TraceLink) => reviewHref(id, {documentId: link.sourceNode.document?.id, sourceNodeId: link.sourceNodeId});
+    if (revisions.isLoading || (inFrame && project.isLoading)) return <Spin fullscreen/>;
     if (revisions.error) return <Alert type="error" message="需求版本加载失败" description={revisions.error.message}/>;
     return <div className="requirement-diff-page">
         {project.data && project.data.source !== "MATRIX" && <AppHeader projectName={project.data.name}/>}
@@ -142,17 +187,65 @@ export function RequirementDiffPage() {
             </div>
         </section>
         {invalidVersion && <Alert type="warning" message="链接指定的版本已不存在，已显示可用版本"/>}
-        {selectedUid && diff.data && !selected && <Alert type="warning" message="链接指定的变更不存在或已被筛选条件隐藏"/>}
+        {selectedUid && diff.data && !selected && <Alert type="warning" message={hiddenSelection ? "链接指向第一章，该章节在嵌入视图中隐藏" : "链接指定的变更不存在或已被筛选条件隐藏"}/>}
         {diff.error && <Alert type="error" message="版本对比加载失败" description={diff.error.message}/>}
-        {diff.data?.from.kind === "MIGRATED_BASELINE" && <Alert type="info" showIcon message="当前基准版本为迁移基线，不一定是项目最初生成版本"/>}
-        <section className="requirement-diff-toolbar"><Space wrap><Input.Search placeholder="搜索TR编号或标题" allowClear value={search} onChange={event => update({q: event.target.value, entityUid: undefined}, true)} className="diff-search"/>
-            <Select className="diff-type-select" popupMatchSelectWidth={170} allowClear placeholder="全部变更类型" value={kind} onChange={value => {update({kind: value, entityUid: undefined})}} options={Object.entries(LABEL).map(([value, label]) => ({value, label}))}/>
-            <BrowseButton icon={<ArrowLeftOutlined/>} disabled={!visible.length} to={diffHref(adjacent(-1)?.entityUid)}>上一项</BrowseButton><BrowseButton icon={<ArrowRightOutlined/>} disabled={!visible.length} to={diffHref(adjacent(1)?.entityUid)}>下一项</BrowseButton>
-            <Button icon={<DownloadOutlined/>} disabled={!actualTo} onClick={() => download(actualTo)}>下载对比版本</Button>
-            </Space></section>
-        <div className="requirement-diff-body"><aside className="requirement-diff-directory"><h3>变更目录</h3><div className="diff-summary">{Object.entries(facetSummary).map(([key, count]) => count ? <Tag color={COLOR[key]} key={key}>{LABEL[key]} {count}</Tag> : null)}</div>
-            {!visible.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="两个版本没有符合条件的变化"/> : groups.map(group => <section className="diff-directory-group" key={group.chapter}><h4>{group.chapter}</h4>{group.items.map(change => { const node = change.after || change.before, label = node?.nodeType === "section" ? `${node.number} ${node.title}` : node?.businessId, displayKind = kind && changeMatchesKind(change, kind) ? kind : change.type; return <BrowseLink to={diffHref(change.entityUid)} className={`diff-change-item diff-${displayKind.toLowerCase()}${selectedUid === change.entityUid ? " is-selected" : ""}`} key={`${change.entityUid}-${change.type}`}><Tag color={COLOR[displayKind]}>{LABEL[displayKind]}</Tag><span>{label}<small>{node?.nodeType === "section" ? "文档章节" : node?.title}</small><em>{(change.changedFields || []).map(fieldLabel).join("、") || "整条需求"}</em></span></BrowseLink>})}</section>)}</aside>
-            <main className="requirement-diff-documents"><section ref={leftPane} tabIndex={0} onWheel={event => claimScroll(event.currentTarget)} onPointerDown={event => claimScroll(event.currentTarget)} onTouchStart={event => claimScroll(event.currentTarget)} onKeyDown={event => { if (isScrollKey(event.key)) claimScroll(event.currentTarget) }} onScroll={event => syncByAnchor(event.currentTarget, rightPane.current)}><div className="diff-pane-title"><strong>基准版本：{revisionTitle(diff.data?.from)}</strong><small>发布时间：{revisionTime(diff.data?.from)}</small></div>{selected && !selected.before && <div className="diff-document-placeholder">{diff.data?.from.versionLabel} 中不存在此需求</div>}<Phase2DocumentRenderer mode="diff-before" chapters={chapters(left.data)} links={left.data?.links || []} diffAnnotations={annotations("before")} selectedEntityUid={selectedUid} sourceHref={link => reviewHref(id, {documentId: link.sourceNode.document?.id, sourceNodeId: link.sourceNodeId})} onSource={() => undefined} onEvaluate={() => undefined} readOnly/></section>
-                <section ref={rightPane} tabIndex={0} onWheel={event => claimScroll(event.currentTarget)} onPointerDown={event => claimScroll(event.currentTarget)} onTouchStart={event => claimScroll(event.currentTarget)} onKeyDown={event => { if (isScrollKey(event.key)) claimScroll(event.currentTarget) }} onScroll={event => syncByAnchor(event.currentTarget, leftPane.current)}><div className="diff-pane-title"><strong>对比版本：{revisionTitle(diff.data?.to)}</strong><small>发布时间：{revisionTime(diff.data?.to)}</small></div>{selected && !selected.after && <div className="diff-document-placeholder">{diff.data?.to.versionLabel} 中已删除此需求</div>}<Phase2DocumentRenderer mode="diff-after" chapters={chapters(right.data)} links={right.data?.links || []} diffAnnotations={annotations("after")} selectedEntityUid={selectedUid} sourceHref={link => reviewHref(id, {documentId: link.sourceNode.document?.id, sourceNodeId: link.sourceNodeId})} onSource={() => undefined} onEvaluate={() => undefined} readOnly/></section></main></div>
+        <div className="requirement-diff-body">
+            <aside className="requirement-diff-directory">
+                <h3>变更目录</h3>
+                <div className="diff-summary" role="group" aria-label="按变更类型筛选">
+                    <Button size="small" aria-pressed={!kind} onClick={() => update({kind: undefined, q: undefined, entityUid: undefined})}>
+                        全部 {changesInScope.length}
+                    </Button>
+                    {Object.entries(LABEL).map(([value, label]) => {
+                        const count = facetSummary[value];
+                        return count ? <Button key={value} size="small" aria-pressed={kind === value}
+                            onClick={() => update({kind: value, q: undefined, entityUid: undefined})}>{label} {count}</Button> : null
+                    })}
+                </div>
+                {!visible.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="两个版本没有符合条件的变化"/> :
+                    groups.map(group => <section className="diff-directory-group" key={group.chapter}>
+                        <h4>{group.chapter}</h4>
+                        {group.items.map(change => {
+                            const node = displayChangeNode(change, hideScope);
+                            const label = node?.nodeType === "section" ? `${node.number} ${node.title}` : node?.businessId;
+                            return <BrowseLink to={diffHref(change.entityUid)}
+                                className={`diff-change-item${selectedUid === change.entityUid ? " is-selected" : ""}`}
+                                key={`${change.entityUid}-${change.type}`}>
+                                <span className="diff-change-kind">{LABEL[kind || change.type]}</span>
+                                <span className="diff-change-details">
+                                    <span className="diff-change-number">{label}</span>
+                                    <small>{node?.nodeType === "section" ? "文档章节" : node?.title}</small>
+                                    <em>{(change.changedFields || []).map(fieldLabel).join("、") || "整条需求"}</em>
+                                </span>
+                            </BrowseLink>
+                        })}
+                    </section>)}
+            </aside>
+            <main className={`requirement-diff-documents${emptyComparison ? " is-empty" : ""}`}>
+                <DiffVersionHeader side="left" revision={fromRevision} chapters={left.data?.chapters} newerId={newerId}/>
+                <DiffVersionHeader side="right" revision={toRevision} chapters={right.data?.chapters} newerId={newerId}/>
+                {emptyComparison ? <Empty className="diff-empty-comparison" image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="当前筛选范围内没有可对比的变更"/> : <>
+                    <section className="diff-pane-left" ref={leftPane} tabIndex={0}
+                        onWheel={event => claimScroll(event.currentTarget)} onPointerDown={event => claimScroll(event.currentTarget)}
+                        onTouchStart={event => claimScroll(event.currentTarget)} onKeyDown={event => { if (isScrollKey(event.key)) claimScroll(event.currentTarget) }}
+                        onScroll={event => syncByAnchor(event.currentTarget, rightPane.current)}>
+                        {selected && !selected.before && <div className="diff-document-placeholder">{diff.data?.from.versionLabel} 中不存在此需求</div>}
+                        <Phase2DocumentRenderer mode="diff-before" chapters={chapters(left.data)} links={left.data?.links || []}
+                            diffAnnotations={annotations("before")} selectedEntityUid={selectedUid} sourceHref={sourceHref}
+                            onSource={() => undefined} onEvaluate={() => undefined} hideTitle={hideScope} readOnly/>
+                    </section>
+                    <section className="diff-pane-right" ref={rightPane} tabIndex={0}
+                        onWheel={event => claimScroll(event.currentTarget)} onPointerDown={event => claimScroll(event.currentTarget)}
+                        onTouchStart={event => claimScroll(event.currentTarget)} onKeyDown={event => { if (isScrollKey(event.key)) claimScroll(event.currentTarget) }}
+                        onScroll={event => syncByAnchor(event.currentTarget, leftPane.current)}>
+                        {selected && !selected.after && <div className="diff-document-placeholder">{diff.data?.to.versionLabel} 中已删除此需求</div>}
+                        <Phase2DocumentRenderer mode="diff-after" chapters={chapters(right.data)} links={right.data?.links || []}
+                            diffAnnotations={annotations("after")} selectedEntityUid={selectedUid} sourceHref={sourceHref}
+                            onSource={() => undefined} onEvaluate={() => undefined} hideTitle={hideScope} readOnly/>
+                    </section>
+                </>}
+            </main>
+        </div>
     </div>
 }

@@ -812,13 +812,12 @@ function Review() {
     const [tableOperations, setTableOperations] = useState<Phase2TableOperation[]>([]);
     const [requirementOperations, setRequirementOperations] = useState<Phase2RequirementOperation[]>([]);
     const [referenceOperations, setReferenceOperations] = useState<Phase2ReferenceOperation[]>([]);
-    const [versionNameModalOpen, setVersionNameModalOpen] = useState(false);
-    const [versionName, setVersionName] = useState("");
+    const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
+    const [publicationSucceeded, setPublicationSucceeded] = useState(false);
     const [submissionLocked, setSubmissionLocked] = useState(false);
     const [editRunId, setEditRunId] = useState<string>();
     const [draftExpectedRevision, setDraftExpectedRevision] = useState<string>();
     const [draftExpectedArtifactRevisions, setDraftExpectedArtifactRevisions] = useState<Record<string, string>>();
-    const acknowledgedSavedRun = useRef<string | undefined>(undefined);
     const restoredRequirement = useRef<string | undefined>(undefined);
     const restoredSource = useRef<string | undefined>(undefined);
     const projectIdentity = useContext(ProjectIdentity);
@@ -867,7 +866,7 @@ function Review() {
     const clearEditingDraft = useCallback(() => {
         if (currentUser) removePhase2Draft(id, currentUser.id);
         setDocumentEditing(false); setEditorDrafts({}); setTableOperations([]); setRequirementOperations([]); setReferenceOperations([]);
-        setVersionNameModalOpen(false); setVersionName(""); setSubmissionLocked(false);
+        setSaveConfirmOpen(false); setSubmissionLocked(false);
         setSourceEditBinding(undefined); setTableEditBinding(undefined); setEditRunId(undefined); setDraftExpectedRevision(undefined);
         setDraftExpectedArtifactRevisions(undefined)
     }, [currentUser?.id, id]);
@@ -948,12 +947,6 @@ function Review() {
     const interactionLocked = submissionLocked || rebuilding || failedDraft;
     const [publicationWarnings, setPublicationWarnings] = useState<{warnings: string[]; skippedCount: number} | undefined>();
     useEffect(() => {
-        if (!editRun.data?.savedAt || acknowledgedSavedRun.current === editRun.data.id) return;
-        acknowledgedSavedRun.current = editRun.data.id;
-        stopEditActivity();
-        message.success("修改已保存，测试需求文档正在后台发布")
-    }, [editRun.data?.savedAt, editRun.data?.id, stopEditActivity]);
-    useEffect(() => {
         if (editRun.data?.status === "SUCCEEDED") {
             stopEditActivity();
             if (editRun.data.warnings?.length) setPublicationWarnings({warnings: editRun.data.warnings, skippedCount: editRun.data.skippedCount || 0});
@@ -961,7 +954,7 @@ function Review() {
             void qc.invalidateQueries({queryKey: ["phase2-editor-inline", id]});
             void qc.invalidateQueries({queryKey: ["review-data", id]});
             void qc.invalidateQueries({queryKey: ["reviews", id]});
-            message.success(editRun.data.warnings?.length ? "修改已发布，但存在容错警告" : "修改已发布")
+            setPublicationSucceeded(true)
         } else if (editRun.data?.status === "CANCELLED" && editRun.data?.currentStage === "discarded") {
             stopEditActivity(); clearEditingDraft(); setSubmissionLocked(false); setDocumentEditing(false);
             void qc.invalidateQueries({queryKey: ["phase2-editor-inline", id]});
@@ -978,10 +971,9 @@ function Review() {
             void qc.invalidateQueries({queryKey: ["project", id]})
         }
     }, [editRun.data?.status, id, qc, stopEditActivity, clearEditingDraft]);
-    const saveInlineEdit = useMutation({mutationFn: (requestedVersionName: string) => api<Phase2EditRun>(`/projects/${id}/phase2-edits/batch`, {
+    const saveInlineEdit = useMutation({mutationFn: () => api<Phase2EditRun>(`/projects/${id}/phase2-edits/batch`, {
         method: "POST", body: JSON.stringify({expected_revision: draftExpectedRevision || inlineEditor.data?.revision,
             expected_artifact_revisions: draftExpectedArtifactRevisions || inlineEditor.data?.artifact_revisions,
-            version_name: requestedVersionName.trim(),
             changes: Object.entries(editorDrafts).map(([edit_key, value]) => ({edit_key, value})),
             table_operations: tableOperations.map(({draft_key: _draftKey, ...operation}) => operation),
             requirement_operations: requirementOperations.map(({draft_key: _draftKey, ...operation}) => operation),
@@ -1578,7 +1570,7 @@ function Review() {
                 }}/>
             <Button type="primary" className="phase2-edit-button" icon={<EditOutlined/>}
                     disabled={interactionLocked || inlineEditor.isLoading} loading={inlineEditor.isLoading}
-                    onClick={() => { setEditorDrafts({}); setDraftExpectedRevision(inlineEditor.data?.revision);
+                    onClick={() => { setPublicationSucceeded(false); setEditorDrafts({}); setDraftExpectedRevision(inlineEditor.data?.revision);
                         setDraftExpectedArtifactRevisions(inlineEditor.data?.artifact_revisions); setDocumentEditing(true) }}>编辑文档</Button>
             <Button icon={<UploadOutlined/>} disabled>上传需求文档</Button>
             <Tooltip title={requirementsDownloadUnavailable ? "需求文档尚未生成，请完成生成流程后再下载" : "下载第三方测试需求 DOCX"}><Button icon={<DownloadOutlined/>}
@@ -1597,7 +1589,7 @@ function Review() {
             <Button disabled={interactionLocked} onClick={() => { stopEditActivity(); clearEditingDraft() }}>放弃修改</Button>
             <Button type="primary" className="phase2-save-button" icon={<SaveOutlined/>} loading={saveInlineEdit.isPending || rebuilding}
                     disabled={interactionLocked || generationFinalizing || !changeCount || inlineEditor.isLoading || inlineEditor.isFetching}
-                    onClick={() => { stopEditActivity(); setVersionName(""); setVersionNameModalOpen(true) }}>保存并重建（{changeCount}）</Button>
+                    onClick={() => { stopEditActivity(); setSaveConfirmOpen(true) }}>保存并重建（{changeCount}）</Button>
         </>}</Space>
     </div>;
     const confirmLeavingEditor = () => !documentEditing || window.confirm("有表单仍未提交，确定要离开当前页面吗？");
@@ -1616,6 +1608,12 @@ function Review() {
                 <span>测试需求 <b>{requirementItems.length}</b> 项 · 关联动态用例 <b className="workbench-green">0</b> 个</span>
             </div>
             <div className="workbench-summary-actions">
+                {(rebuilding || saveInlineEdit.isPending || retryPublication.isPending) && !editRun.isError ?
+                    <span className="workbench-publication-status" role="status"><Spin size="small"/>正在保存并重建</span> :
+                    publicationSucceeded && <span className="workbench-publication-status is-success" role="status">
+                        <CheckCircleFilled/>修改已发布
+                    </span>}
+
                 <span className="workbench-coverage"><ClockCircleOutlined/> 双向追溯覆盖率： <b className="workbench-green">{coverage}</b></span>
                 <div className="workbench-view"><Button icon={<LayoutOutlined/>} type="text" aria-pressed="true">双栏对照</Button>
                     <Button icon={<ApartmentOutlined/>} type="text" disabled>追踪拓扑图</Button></div>
@@ -1744,35 +1742,20 @@ function Review() {
                 <div className="phase2-source-table-preview" dangerouslySetInnerHTML={{__html: previewTable.table_html}}/>
             </div> : null}
         </Drawer>
-        <Modal title="填写版本名称" open={versionNameModalOpen} okText="确认保存并重建" cancelText="取消"
-            okButtonProps={{disabled: !versionName.trim() || versionName.trim().length > 50, loading: saveInlineEdit.isPending}}
-            onCancel={() => { if (!saveInlineEdit.isPending) { setVersionNameModalOpen(false); setVersionName("") } }}
+        <Modal title="确认保存并重建" open={saveConfirmOpen} okText="确认保存并重建" cancelText="取消"
+            onCancel={() => setSaveConfirmOpen(false)}
             onOk={() => {
-                const normalized = versionName.trim();
-                if (!normalized || normalized.length > 50) return;
-                setVersionNameModalOpen(false);
+                if (interactionLocked || saveInlineEdit.isPending) return;
+                setSaveConfirmOpen(false);
                 setSourceEditBinding(undefined); setTableEditBinding(undefined); setTablePreviewId(undefined);
-                saveInlineEdit.mutate(normalized)
-            }} closable={!saveInlineEdit.isPending} maskClosable={!saveInlineEdit.isPending}>
-            <div className="phase2-version-name-form">
-                <p>该名称将显示在版本记录和变更分析中。</p>
-                <Input autoFocus showCount maxLength={50} value={versionName} placeholder="例如：联调问题修订"
-                    onPressEnter={() => {
-                        const normalized = versionName.trim();
-                        if (normalized && normalized.length <= 50) {
-                            setVersionNameModalOpen(false); setSourceEditBinding(undefined); setTableEditBinding(undefined); setTablePreviewId(undefined);
-                            saveInlineEdit.mutate(normalized)
-                        }
-                    }} onChange={event => setVersionName(event.target.value)}/>
-            </div>
+                saveInlineEdit.mutate()
+            }}>
+            <p>保存当前修改并重建测试需求文档。</p>
         </Modal>
-        {interactionLocked && <Alert className="phase2-publication-status" type="info" showIcon
-            message={editRun.data?.savedAt ? "修改已保存，正在后台发布新文档" : submissionLocked && !editRunId ? "正在提交修改" : "正在保存修改"}
-            description={<>
-                <Progress size="small" percent={editRun.data?.progress || 0}/>
-                <span>当前阶段：{editRun.data?.currentStage ? stageName(editRun.data.currentStage) : "排队中"}</span>
-            </>}
-        />}
+        {editRun.isError && <Alert type="error" showIcon message="无法获取重建状态" description={editRun.error.message}
+            action={<Button size="small" loading={editRun.isFetching} onClick={() => void editRun.refetch()}>刷新状态</Button>}/>}
+        {editRun.data?.status === "FAILED" && !failedDraft && <Alert type="error" showIcon message="保存并重建失败"
+            description={editRun.data.errorMessage || "请重新编辑并提交修改。"}/>}
         {failedDraft && <Alert type="error" showIcon message="编辑稿已保存，发布失败"
             description={<>{editRun.data?.errorMessage}{Boolean(editRun.data?.warnings?.length) && <ul>{editRun.data!.warnings!.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul>}</>}
             action={<div className="phase2-publication-actions"><Button size="small" loading={retryPublication.isPending} onClick={() => retryPublication.mutate()}>重新发布</Button>
