@@ -1,4 +1,4 @@
-import {Body, ConflictException, Controller, HttpCode, Post, SetMetadata} from "@nestjs/common";
+import {Body, ConflictException, Controller, Get, Header, HttpCode, Post, SetMetadata} from "@nestjs/common";
 import {Prisma} from "@prisma/client";
 import {randomUUID} from "node:crypto";
 import {mkdir, rm, stat, writeFile} from "node:fs/promises";
@@ -43,6 +43,12 @@ async function fingerprintPastUpload(archive: string, target: string) {
 @SetMetadata(MATRIX_ENDPOINT, true)
 export class MatrixPlanningController {
     constructor(private db: PrismaService, private runs: RunsService) {}
+
+    @Get("health")
+    @Header("Cache-Control", "no-store")
+    health() {
+        return {status: "ok"};
+    }
 
     @Post("start")
     @HttpCode(200)

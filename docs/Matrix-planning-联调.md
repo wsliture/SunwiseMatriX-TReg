@@ -8,6 +8,8 @@
 
 在 Matrix 注册 `planning`，工具地址填 requirements-manager Web 基地址，启动和停止路径分别为 `/api/start` 和 `/api/stop`。使用默认 Web 路由时留空 `jumpPath`，工具返回 `/projects/<内部项目ID>/review`，可直接作为 iframe 的测试需求工作台路径。
 
+连通性测试使用 `GET /api/health`。无需登录，API 可访问时返回 HTTP 200 和 `{"status":"ok"}`。
+
 默认 Compose 和离线 ARM64 Compose 都给内置 Nginx 配置了专用代理网络。出现子网冲突时，在环境配置中同时调整 `MATRIX_WEB_PROXY_SUBNET`、`MATRIX_WEB_PROXY_IP` 和 `MATRIX_API_PROXY_IP`，确保 Web 和 API 的固定地址不同且在同一个子网。
 
 在 Matrix 测试机上运行以下命令。先启动监听器，再在另一个终端发起生成。为验证成功路径，等待监听器打印 `completed` 并打开详情页。为验证取消路径，使用另一个 `run-id` 发起生成后立即调用 stop。
