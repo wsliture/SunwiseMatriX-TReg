@@ -93,6 +93,8 @@ export type Project = {
     runs: Phase2Run[];
     documents: { id: string; name: string; parseStatus?: string; parseError?: string }[]
 };
+export type ProjectCard = Pick<Project, "id" | "name" | "createdAt" | "status"> & {currentActivity: CurrentActivity | null};
+export type ProjectListPage = {items: ProjectCard[]; total: number; page: number; pageSize: number};
 export type CurrentUser = { id: string; username: string; role: "ADMIN" | "REVIEWER" | "VIEWER"; service?: boolean };
 
 export type DebugTreeNode = {

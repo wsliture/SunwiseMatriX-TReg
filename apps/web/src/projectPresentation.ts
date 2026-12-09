@@ -34,8 +34,9 @@ export function activityPresentation(value?: CurrentActivity | null): ActivityPr
     return {text: `${action}失败：${stage}`, percent: value.progress, progressStatus: "exception"}
 }
 
-export function projectsNeedPolling(projects?: Project[]) {
-    return Boolean(projects?.some(project => project.status === "GENERATING" || project.status === "REBUILDING"))
+export function projectsNeedPolling(projects?: Pick<Project, "currentActivity">[]) {
+    return Boolean(projects?.some(project =>
+        project.currentActivity?.status === "QUEUED" || project.currentActivity?.status === "RUNNING"))
 }
 
 export function phase2RunButtonLabel(status?: string) {

@@ -55,10 +55,11 @@ describe("project presentation", () => {
     });
 
     it("polls only while a project has active generation or publication", () => {
-        const project = (status: string) => ({id: status, name: status, status, createdAt: "", runs: [], documents: []});
-        expect(projectsNeedPolling([project("READY_FOR_REVIEW")])).toBe(false);
-        expect(projectsNeedPolling([project("READY_FOR_REVIEW"), project("GENERATING")])).toBe(true);
-        expect(projectsNeedPolling([project("REBUILDING")])).toBe(true)
+        expect(projectsNeedPolling([{currentActivity: null}])).toBe(false);
+        expect(projectsNeedPolling([{currentActivity: {type: "GENERATION", status: "SUCCEEDED", progress: 100}}])).toBe(false);
+        expect(projectsNeedPolling([{currentActivity: {type: "GENERATION", status: "QUEUED", progress: 0}}])).toBe(true);
+        expect(projectsNeedPolling([{currentActivity: {type: "PUBLISH", status: "RUNNING", progress: 50}}])).toBe(true);
+        expect(projectsNeedPolling([])).toBe(false)
     });
 
     it("presents review progress independently from project status", () => {

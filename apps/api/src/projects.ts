@@ -11,6 +11,7 @@ import {
     NotFoundException,
     Param,
     Post,
+    Query,
     Req
 } from "@nestjs/common";
 import {PrismaService} from "./prisma.js";
@@ -27,6 +28,10 @@ import {buildPhase2Document} from "./phase2-document.js";
 import {calculateReviewSummary} from "./review-summary.js";
 
 const documentQueue = new Queue("document-index", {connection: new Redis(process.env.REDIS_URL || "redis://localhost:6379", {maxRetriesPerRequest: null})});
+const PROJECT_PAGE_SIZE = 9;
+const projectActivityFields = {
+    status: true, currentStage: true, progress: true, startedAt: true, finishedAt: true, createdAt: true
+} as const;
 
 export const REQUIRED = ["chapter1-scope.json", "chapter2-system-overview.json", "hardware-interface-model.json", "functional-test-content.json", "performance-test-content.json", "interface-test-content.json", "reliability-safety-test-content.json", "margin-test-content.json", "boundary-test-content.json", "data-processing-test-content.json", "recovery-test-content.json", "strength-test-content.json", "phase2-test-traceability.json"];
 
@@ -53,6 +58,31 @@ export class ProjectsService {
             return {...visible, runs: project.runs.map(run => withElapsed(run, now)),
                 currentActivity: selectCurrentActivity(project.status, project.runs[0], editRuns[0])}
         }))
+    }
+
+    listPage(search: string, requestedPage: number) {
+        const where: Prisma.ProjectWhereInput = search
+            ? {name: {contains: search.replace(/[\\%_]/g, character => "\\" + character), mode: "insensitive"}}
+            : {};
+        return this.db.$transaction(async tx => {
+            const total = await tx.project.count({where});
+            const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / PROJECT_PAGE_SIZE)));
+            const projects = await tx.project.findMany({
+                where,
+                orderBy: [{createdAt: "desc"}, {id: "desc"}],
+                skip: (page - 1) * PROJECT_PAGE_SIZE,
+                take: PROJECT_PAGE_SIZE,
+                select: {
+                    id: true, name: true, createdAt: true, status: true,
+                    runs: {orderBy: [{createdAt: "desc"}, {id: "desc"}], take: 1, select: projectActivityFields},
+                    editRuns: {orderBy: [{createdAt: "desc"}, {id: "desc"}], take: 1, select: projectActivityFields}
+                }
+            });
+            const items = projects.map(({runs, editRuns, ...project}) => ({
+                ...project, currentActivity: selectCurrentActivity(project.status, runs[0], editRuns[0])
+            }));
+            return {items, total, page, pageSize: PROJECT_PAGE_SIZE};
+        }, {isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead});
     }
 
     async get(id: string) {
@@ -157,6 +187,14 @@ export class ProjectsController {
 
     @Get() list() {
         return this.projects.list()
+    }
+
+    @Get("list") listPage(@Query("q") search: unknown = "", @Query("page") rawPage: unknown = "1") {
+        if (typeof search !== "string" || search.includes("\0")) throw new BadRequestException("搜索词无效");
+        if (typeof rawPage !== "string" || !/^\d+$/.test(rawPage) || !Number.isSafeInteger(Number(rawPage)) || Number(rawPage) < 1) {
+            throw new BadRequestException("页码必须为正整数");
+        }
+        return this.projects.listPage(search.trim(), Number(rawPage));
     }
 
     @MatrixProjectAccess("id")

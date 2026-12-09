@@ -22,6 +22,7 @@ import {
     List,
     message,
     Modal,
+    Pagination,
     Popconfirm,
     Popover,
     Progress,
@@ -85,6 +86,7 @@ import {
     type Phase2ReferenceOperation,
     type Phase2TableOperation,
     type Project,
+    type ProjectListPage,
     type ReviewData,
     type ReviewRecord,
     type ReviewScores,
@@ -174,13 +176,28 @@ const projectArchiveHint = "上传仅包含DOCX源文档的ZIP压缩包";
 const projectHeadingHint = '所有的DOCX文档标题的样式都必须改为 "标题1", "标题2", "标题N"';
 
 function Projects() {
+    const [params, setParams] = useSearchParams();
+    const search = (params.get("q") || "").trim();
+    const rawPage = params.get("page") || "1";
+    const parsedPage = Number(rawPage);
+    const page = /^\d+$/.test(rawPage) && Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+    const [searchInput, setSearchInput] = useState(search);
+    const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    useEffect(() => {
+        setSearchInput(search);
+        return () => clearTimeout(searchTimer.current);
+    }, [search]);
+    const listHref = (pathname: string, targetPage: number) => pageHref(pathname, {
+        q: search || undefined, page: targetPage > 1 ? String(targetPage) : undefined
+    });
     const administrator = useQueryClient().getQueryData<CurrentUser>(["me"])?.role === "ADMIN";
     const [pendingProject, setPendingProject] = useState<{name: string; file: File} | null>(null);
     const creatingProject = useRef(false);
-    const qc = useQueryClient(), nav = useNavigate(), query = useQuery({
-        queryKey: ["projects"],
-        queryFn: () => api<Project[]>("/projects"),
-        refetchInterval: query => projectsNeedPolling(query.state.data) ? 3000 : false
+    const qc = useQueryClient(), query = useQuery({
+        queryKey: ["projects", search, page],
+        queryFn: ({signal}) => api<ProjectListPage>(listHref("/projects/list", page), {signal}),
+        refetchOnWindowFocus: "always",
+        refetchInterval: query => projectsNeedPolling(query.state.data?.items) ? 3000 : false
     }), [open, setOpen] = useState(false), [archiveFile, setArchiveFile] = useState<File | null>(null),
         [createForm] = Form.useForm(), upload = useMutation({
         mutationFn: async ({name, file}: { name: string; file: File }) => {
@@ -201,18 +218,35 @@ function Projects() {
         mutationFn: (id: string) => api<{ id: string }>(`/projects/${id}`, {method: "DELETE"}),
         onSuccess: () => {
             qc.invalidateQueries({queryKey: ["projects"]});
-            nav("/", {replace: true});
             message.success("项目已删除")
         },
         onError: error => message.error(error.message)
     });
+    const resolvedPage = query.data?.page;
+    useEffect(() => {
+        if (resolvedPage !== undefined && resolvedPage !== page) {
+            setParams({...(search ? {q: search} : {}), ...(resolvedPage > 1 ? {page: String(resolvedPage)} : {})}, {replace: true});
+        }
+    }, [page, resolvedPage, search, setParams]);
     return <Shell><Content className="page"><Space
-        style={{width: "100%", justifyContent: "space-between"}}><Typography.Title level={3}>项目列表</Typography.Title><Button
-        type="primary" icon={<PlusOutlined/>} onClick={() => setOpen(true)}>新建项目</Button></Space><Row
-        gutter={[16, 16]}>{query.data?.slice().sort((left, right) => {
-            const createdAtDifference = Date.parse(right.createdAt) - Date.parse(left.createdAt);
-            return createdAtDifference || right.id.localeCompare(left.id)
-        }).map(p => <Col xs={24} md={12} xl={8} key={p.id}><Card hoverable className="project-link-card" title={<BrowseLink className="project-card-link" to={`/projects/${p.id}`}>{p.name}</BrowseLink>}
+        wrap style={{width: "100%", justifyContent: "space-between"}}><Typography.Title level={3}>项目列表</Typography.Title>
+        <Space wrap><Input aria-label="搜索项目名称" placeholder="搜索项目名称" prefix={<SearchOutlined/>} allowClear
+            value={searchInput} onChange={event => {
+                const value = event.target.value;
+                setSearchInput(value);
+                clearTimeout(searchTimer.current);
+                const next = value.trim();
+                if (next === search) return;
+                const submit = () => setParams(next ? {q: next} : {}, {replace: true});
+                if (next) searchTimer.current = setTimeout(submit, 300);
+                else submit();
+            }}/>
+        <Button type="primary" icon={<PlusOutlined/>} onClick={() => setOpen(true)}>新建项目</Button></Space></Space>
+        {query.isPending && <Spin/>}
+        {query.isError && <Alert showIcon type="error" message="加载项目失败"
+            action={<Button size="small" onClick={() => void query.refetch()}>重试</Button>}/>}
+        {query.data?.total === 0 && <Empty description={search ? "没有匹配的项目" : "暂无项目"}/>}
+        <Row gutter={[16, 16]}>{query.data?.items.map(p => <Col xs={24} md={12} xl={8} key={p.id}><Card hoverable className="project-link-card" title={<BrowseLink className="project-card-link" to={listHref(`/projects/${p.id}`, query.data.page)}>{p.name}</BrowseLink>}
                                                                                              extra={<div
                                                                                                  data-project-action
                                                                                                  onClick={event => event.stopPropagation()}>
@@ -230,7 +264,14 @@ function Projects() {
                                                                                                      loading={remove.isPending && remove.variables === p.id}
                                                                                                      onClick={event => event.stopPropagation()}/></Popconfirm>}</Space>
                                                                                              </div>}>
-        <p>创建时间：{localMinute(p.createdAt)}</p><ProjectActivity activity={p.currentActivity}/></Card></Col>)}</Row><Modal open={open} title="新建项目"
+        <p>创建时间：{localMinute(p.createdAt)}</p><ProjectActivity activity={p.currentActivity}/></Card></Col>)}</Row>
+        {query.data && <Space wrap style={{width: "100%", justifyContent: "flex-end", marginTop: 16}}>
+            <Typography.Text type="secondary">共 {query.data.total} 个项目</Typography.Text>
+            {query.data.total > query.data.pageSize && <Pagination current={query.data.page}
+                pageSize={query.data.pageSize} total={query.data.total} showSizeChanger={false}
+                onChange={next => setParams(listHref("", next))}/>}
+        </Space>}
+        <Modal open={open} title="新建项目"
         okText="创建项目" cancelText="取消" confirmLoading={upload.isPending}
         okButtonProps={{disabled: !!pendingProject}} cancelButtonProps={{disabled: upload.isPending}}
         closable={!upload.isPending} maskClosable={!upload.isPending} keyboard={!upload.isPending}
@@ -246,13 +287,7 @@ function Projects() {
         if (!archiveFile) return message.error("请选择源文档ZIP压缩包");
         setPendingProject({name: values.name.trim(), file: archiveFile})
     }}><Form.Item name="name" label="项目名称" rules={[{required: true, whitespace: true, message: "请输入项目名称"},
-        {max: 100, message: "项目名称不能超过100个字符"},
-        {validator: (_, value) => {
-            const normalized = String(value || "").trim();
-            return normalized && query.data?.some(project => project.name === normalized)
-                ? Promise.reject(new Error("项目名称已存在，请使用其他名称"))
-                : Promise.resolve()
-        }}]}><Input placeholder="请输入项目名称"/></Form.Item>
+        {max: 100, message: "项目名称不能超过100个字符"}]}><Input placeholder="请输入项目名称"/></Form.Item>
         <Form.Item label="源文档压缩包" required><Upload.Dragger accept=".zip" maxCount={1}
             beforeUpload={file => {
                 setArchiveFile(file);
@@ -579,13 +614,14 @@ function ProjectPage() {
         }
     }, [debugOpen]);
     useEffect(() => { if (projectParams.has("debugFile")) setDebugOpen(true) }, [projectParams]);
-    if (query.isLoading) return <Shell backTo="/" backLabel="返回项目列表"><Spin/></Shell>;
+    const projectListHref = pageHref("/", {q: projectParams.get("q") || undefined, page: projectParams.get("page") || undefined});
+    if (query.isLoading) return <Shell backTo={projectListHref} backLabel="返回项目列表"><Spin/></Shell>;
     if (query.error) {
-        return <Shell backTo="/" backLabel="返回项目列表"><Content className="page"><Alert type="warning" showIcon
+        return <Shell backTo={projectListHref} backLabel="返回项目列表"><Content className="page"><Alert type="warning" showIcon
                                                        message="项目不存在或已被删除"
                                                        description={query.error.message}/></Content></Shell>
     }
-    if (!query.data) return <Shell backTo="/" backLabel="返回项目列表"><Spin/></Shell>;
+    if (!query.data) return <Shell backTo={projectListHref} backLabel="返回项目列表"><Spin/></Shell>;
     const p = query.data, latest = p.runs[0];
     const running = latest?.status === "RUNNING" || latest?.status === "QUEUED";
     const matrixManaged = Boolean(latest && latest.id === p.matrixRunId);
@@ -637,7 +673,7 @@ function ProjectPage() {
                                                                                                        onEvents={() => qc.invalidateQueries({queryKey: ["project", id]})}/>
         </Card></Content>;
     return <Shell className={debugOpen && user?.role === "ADMIN" ? "project-debug-shell" : ""}
-                  backTo="/" backLabel="返回项目列表" beforeLeave={confirmDebugLeave}>{debugOpen && user?.role === "ADMIN" ? <Splitter className="project-debug-splitter">
+                  backTo={projectListHref} backLabel="返回项目列表" beforeLeave={confirmDebugLeave}>{debugOpen && user?.role === "ADMIN" ? <Splitter className="project-debug-splitter">
         <Splitter.Panel min="38%" defaultSize="66%">{detail}</Splitter.Panel>
         <Splitter.Panel min={420} collapsible><DebugFilesPanel projectId={id} running={running} onDirtyChange={setDebugDirty}/></Splitter.Panel>
     </Splitter> : detail}</Shell>
