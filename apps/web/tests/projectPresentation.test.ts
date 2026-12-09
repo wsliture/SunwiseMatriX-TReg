@@ -40,6 +40,20 @@ describe("project presentation", () => {
         expect(stageName("resume_check_artifacts")).toBe("正在检查并复用已有工件")
     });
 
+    it("renders project activity when Object.hasOwn is unavailable", () => {
+        const descriptor = Object.getOwnPropertyDescriptor(Object, "hasOwn")!;
+        try {
+            Object.defineProperty(Object, "hasOwn", {...descriptor, value: undefined});
+            const activity = activityPresentation({type: "GENERATION", status: "FAILED", stage: "prepare_margin_test_content", progress: 51});
+            const inherited = stageName("constructor");
+            Object.defineProperty(Object, "hasOwn", descriptor);
+            expect(activity.text).toBe("生成失败：准备余量测试");
+            expect(inherited).toBe("constructor");
+        } finally {
+            Object.defineProperty(Object, "hasOwn", descriptor);
+        }
+    });
+
     it("polls only while a project has active generation or publication", () => {
         const project = (status: string) => ({id: status, name: status, status, createdAt: "", runs: [], documents: []});
         expect(projectsNeedPolling([project("READY_FOR_REVIEW")])).toBe(false);

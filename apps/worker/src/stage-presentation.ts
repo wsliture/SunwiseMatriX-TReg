@@ -62,5 +62,5 @@ export function knownStageName(value: string, batchIndex?: unknown) {
     if (mode === "get_interface_test_worker_batch") {
         return Number.isInteger(index) && index > 0 ? `准备第${index}个接口测试需求` : "准备接口测试需求"
     }
-    return Object.hasOwn(STAGE_NAMES, mode) ? STAGE_NAMES[mode] : undefined
+    return Object.prototype.hasOwnProperty.call(STAGE_NAMES, mode) ? STAGE_NAMES[mode] : undefined
 }
