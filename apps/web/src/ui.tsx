@@ -1,7 +1,8 @@
+import {MatrixIframeReview} from "./MatrixIframeReview";
 import {useContext} from "react";
 import {ProjectIdentity} from "./projectIdentity";
 import {useProjectPageTitle} from "./projectPageTitle";
-import {BrowseButton, BrowseLink, reviewHref, resolveReviewLocation} from "./navigation";
+import {BrowseButton, BrowseLink, pageHref, reviewHref, resolveReviewLocation} from "./navigation";
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {
@@ -762,9 +763,11 @@ function WorkbenchSearch({label, value, onChange, items, onSelect}: {
     </AutoComplete>
 }
 
-function Review() {
+function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     const [reviewMessage, reviewMessageContext] = message.useMessage();
-    const {id = ""} = useParams(), navigate = useNavigate(), [searchParams] = useSearchParams(),
+    const {id: routeId = ""} = useParams();
+    const id = matrixRun?.projectId ?? routeId;
+    const navigate = useNavigate(), [searchParams] = useSearchParams(),
         qc = useQueryClient(), [documentId, setDocumentId] = useState<string>(), [evalOpen, setEvalOpen] = useState(false),
         [evaluationTargetId, setEvaluationTargetId] = useState<string>(), [scores, setScores] = useState<ReviewScores>({
             correctness: 4,
@@ -772,8 +775,8 @@ function Review() {
             testability: 4
         }), [reviewComment, setReviewComment] = useState(""),
         {activeSourceNodeId, activeRequirementId, setSource, setRequirement} = useTraceStore(), data = useQuery({
-            queryKey: ["review-data", id],
-            queryFn: () => api<ReviewData>(`/projects/${id}/review-data`),
+            queryKey: matrixRun ? ["review-data", id, matrixRun.runId] : ["review-data", id],
+            queryFn: () => api<ReviewData>(pageHref(`/projects/${encodeURIComponent(id)}/review-data`, {runId: matrixRun?.runId})),
             retry: false,
             refetchInterval: query => (["QUEUED", "RUNNING"] as string[]).includes(query.state.data?.generation?.status || "") ? 3000 : false
         }),
@@ -1008,8 +1011,11 @@ function Review() {
         cancelDirectoryClose(requirementCloseTimer);
         requirementCloseTimer.current = setTimeout(() => setRequirementDirectoryOpen(false), 300)
     };
-    const requirementHref = (targetId: string) => reviewHref(id, {requirementId: targetId, chapter: undefined}, searchParams.toString());
-    const sourceHref = (documentId: string | undefined, sourceNodeId?: string) => reviewHref(id, {documentId, sourceNodeId}, searchParams.toString());
+    const currentReviewHref = (values: Record<string, string | undefined>) => matrixRun
+        ? pageHref("/projects/review", values, searchParams.toString())
+        : reviewHref(id, values, searchParams.toString());
+    const requirementHref = (targetId: string) => currentReviewHref({requirementId: targetId, chapter: undefined});
+    const sourceHref = (documentId: string | undefined, sourceNodeId?: string) => currentReviewHref({documentId, sourceNodeId});
     const isMatrix = data.data?.project.source === "MATRIX";
     const embedded = isMatrix && window.self !== window.top;
     const mainSizes = embedded ? embeddedSizes : standaloneSizes;
@@ -1332,8 +1338,7 @@ function Review() {
             setSource(nodeId);
             const linked = (data.data?.links || []).filter(link => link.sourceNodeId === nodeId && visibleIds.has(link.targetNodeId));
             const target = linked.find(link => workbenchRequirementIds.has(link.targetNodeId))?.targetNodeId ?? linked[0]?.targetNodeId;
-            navigate(target ? reviewHref(id, {documentId, sourceNodeId: nodeId, requirementId: target, chapter: undefined},
-                searchParams.toString()) : sourceHref(documentId, nodeId))
+            navigate(target ? currentReviewHref({documentId, sourceNodeId: nodeId, requirementId: target, chapter: undefined}) : sourceHref(documentId, nodeId))
         }}/></main>;
     const requirementDirectory = <aside className="tree-pane review-tree-pane"><Typography.Title
         level={5}>测试需求目录</Typography.Title><Tree blockNode showLine treeData={requirementTree}
@@ -1848,6 +1853,15 @@ function Evaluation({scores, setScores, comment, setComment}: {
 }
 
 export function App() {
+    const {pathname} = useLocation();
+    if (/^\/projects\/review\/?$/.test(pathname)) {
+        return <MatrixIframeReview renderReview={(projectId, runId) =>
+            <Review key={runId} matrixRun={{projectId, runId}}/>}/>;
+    }
+    return <AuthenticatedApp/>;
+}
+
+function AuthenticatedApp() {
     const location = useLocation(), nav = useNavigate(), qc = useQueryClient();
     const currentPath = `${location.pathname}${location.search}${location.hash}`;
     const [expiredPath, setExpiredPath] = useState<string>();

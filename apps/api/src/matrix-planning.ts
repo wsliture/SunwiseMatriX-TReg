@@ -1,4 +1,4 @@
-import {Body, ConflictException, Controller, Get, Header, HttpCode, Post, SetMetadata} from "@nestjs/common";
+import {BadGatewayException, BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Headers, HttpCode, NotFoundException, Post, SetMetadata, ServiceUnavailableException} from "@nestjs/common";
 import {Prisma} from "@prisma/client";
 import {randomUUID} from "node:crypto";
 import {mkdir, rm, stat, writeFile} from "node:fs/promises";
@@ -8,7 +8,7 @@ import {findProjectRoot, REQUIRED} from "./projects.js";
 import {PrismaService} from "./prisma.js";
 import {RunsService} from "./runs.js";
 import {docxFingerprint} from "./matrix-input.js";
-import {MATRIX_ENDPOINT} from "./matrix-settings.js";
+import {MATRIX_ENDPOINT, normalizeMatrixAddress} from "./matrix-settings.js";
 
 const fields = ["toolId", "runId", "projectId", "projectName", "projectVersion", "langType",
     "sessionId", "codePackageBase64", "docPackageBase64"] as const;
@@ -48,6 +48,67 @@ export class MatrixPlanningController {
     @Header("Cache-Control", "no-store")
     health() {
         return {status: "ok"};
+    }
+
+    private async iframeMatrixBase() {
+        const setting = await this.db.systemSetting.findUnique({where: {key: "matrixCallbackBase"}});
+        const base = normalizeMatrixAddress(setting?.value ?? "");
+        if (!base) throw new ServiceUnavailableException("尚未配置 Matrix 对接地址");
+        return base;
+    }
+
+    @Get("matrix/planning/iframe-config")
+    @Header("Cache-Control", "no-store")
+    async iframeConfig() {
+        return {origin: new URL(await this.iframeMatrixBase()).origin};
+    }
+
+    @Post("matrix/planning/iframe-run")
+    @HttpCode(200)
+    @Header("Cache-Control", "no-store")
+    async iframeRun(@Body() body: {projectId?: unknown; runId?: unknown} | null) {
+        if (typeof body?.projectId !== "string" || !body.projectId.trim() ||
+            typeof body.runId !== "string" || !body.runId.trim()) {
+            throw new BadRequestException("Matrix 项目 ID 和运行 ID 必须为非空字符串");
+        }
+        const mapping = await this.db.matrixPlanningRun.findUnique({
+            where: {toolId_runId: {toolId: "planning", runId: body.runId}}
+        });
+        if (!mapping || mapping.externalProjectId !== body.projectId) throw new NotFoundException("未找到该 Matrix 项目的指定运行");
+        const run = await this.db.phase2Run.findFirst({
+            where: {id: mapping.phase2RunId, projectId: mapping.projectId, project: {source: "MATRIX"}},
+            select: {id: true}
+        });
+        if (!run) throw new NotFoundException("未找到该 Matrix 项目的指定运行");
+        return {projectId: mapping.projectId, runId: run.id};
+    }
+
+    @Post("matrix/planning/iframe-session")
+    @HttpCode(200)
+    @Header("Cache-Control", "no-store")
+    async iframeSession(@Body() body: {projectId?: unknown} | null, @Headers("x-access-token") token?: string) {
+        if (typeof body?.projectId !== "string" || !body.projectId.trim()) {
+            throw new BadRequestException("Matrix 项目 ID 必须为非空字符串");
+        }
+        if (typeof token !== "string" || !token.trim()) throw new ForbiddenException("缺少 Matrix 登录凭据");
+        const base = await this.iframeMatrixBase();
+        const response = await fetch(base + "/matrix/tools/sessions/start", {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-Access-Token": token},
+            body: JSON.stringify({projectId: body.projectId, toolId: "planning"}),
+            signal: AbortSignal.timeout(15_000),
+            redirect: "error"
+        }).catch(() => { throw new BadGatewayException("未收到 Matrix 会话启动响应，请在 Matrix 中确认任务状态"); });
+        const envelope = await response.json().catch(() => null);
+        if ([401, 403].includes(response.status) || [401, 403].includes(envelope?.code)) {
+            throw new ForbiddenException("Matrix 登录已失效或当前账号无权启动会话");
+        }
+        const result = envelope?.result;
+        if (!response.ok || envelope?.success !== true || envelope.code !== 200 ||
+            result?.projectId !== body.projectId || typeof result?.sessionId !== "string" || !result.sessionId.trim()) {
+            throw new BadGatewayException("Matrix 未返回有效的会话信息");
+        }
+        return {projectId: result.projectId, sessionId: result.sessionId};
     }
 
     @Post("start")

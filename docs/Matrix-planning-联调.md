@@ -6,7 +6,9 @@
 
 项目列表和手动创建的项目需要登录。删除项目仅限管理员。
 
-在 Matrix 注册 `planning`，工具地址填 requirements-manager Web 基地址，启动和停止路径分别为 `/api/start` 和 `/api/stop`。使用默认 Web 路由时留空 `jumpPath`，工具返回 `/projects/<内部项目ID>/review`，可直接作为 iframe 的测试需求工作台路径。
+在 Matrix 注册 `planning`，工具地址填 requirements-manager Web 基地址，启动和停止路径分别为 `/api/start` 和 `/api/stop`。固定 iframe 入口的 `jumpPath` 填 `/projects/review`。该入口由 Matrix 通过初始化消息选定项目和运行。接口 `/api/start` 的 `jumpUrl` 仍返回对应项目的工作台相对路径 `/projects/<内部项目ID>/review`。
+
+Matrix 父页面的协议、主机和端口须与「Matrix 对接」基地址的源一致。会话启动由 requirements-manager 后端向该基地址转发，详见[测试策划 iframe 嵌入与会话启动方案](./测试策划iframe嵌入与会话启动方案.md)。
 
 连通性测试使用 `GET /api/health`。无需登录，API 可访问时返回 HTTP 200 和 `{"status":"ok"}`。
 

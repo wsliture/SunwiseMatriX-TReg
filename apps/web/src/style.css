@@ -3787,3 +3787,54 @@ a.header-brand:is(:link, :visited, :hover, :active) {
 .workbench-publication-status.is-success {
     color: var(--matrix-green);
 }
+
+.matrix-empty-pane {
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    padding: 20px;
+    background: #fff;
+}
+
+.review-workspace-requirement .matrix-empty-pane {
+    background: #f9fbfc;
+}
+
+.matrix-empty-content {
+    max-width: 390px;
+    text-align: center;
+    color: #334155;
+}
+
+.matrix-empty-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border: 1px solid var(--matrix-border);
+    border-radius: 50%;
+    background: #eff4f8;
+    color: #8da3bd;
+    font-size: 20px;
+}
+
+.matrix-empty-content h2 {
+    margin: 12px 0 8px;
+    font-size: 15px;
+}
+
+.matrix-empty-content p {
+    margin: 0;
+    color: #7187a3;
+    font-size: 13px;
+    line-height: 1.65;
+}
+
+.matrix-empty-content > .ant-btn,
+.matrix-empty-content > .ant-alert {
+    margin-top: 16px;
+}
+
+.matrix-empty-review .directory-hover-rail {
+    cursor: default;
+}

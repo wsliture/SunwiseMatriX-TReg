@@ -8,11 +8,12 @@ export class TraceabilityService {
     constructor(private db: PrismaService) {
     }
 
-    async reviewData(projectId: string) {
+    async reviewData(projectId: string, runId?: string) {
         const project = await this.db.project.findUnique({where: {id: projectId}, include: {
-            runs: {orderBy: [{createdAt: "desc"}, {id: "desc"}], take: 1}
+            runs: {...(runId ? {where: {id: runId}} : {}), orderBy: [{createdAt: "desc"}, {id: "desc"}], take: 1}
         }});
         if (!project) throw new NotFoundException("项目不存在");
+        if (runId && !project.runs.length) throw new NotFoundException("该项目不存在指定运行");
         const [documents, requirements, links] = await Promise.all([
             this.db.document.findMany({
                 where: {projectId},
@@ -68,8 +69,8 @@ export class TraceabilityController {
     }
 
     @MatrixProjectAccess("projectId")
-    @Get("review-data") reviewData(@Param("projectId") projectId: string) {
-        return this.traceability.reviewData(projectId)
+    @Get("review-data") reviewData(@Param("projectId") projectId: string, @Query("runId") runId?: string) {
+        return this.traceability.reviewData(projectId, runId)
     }
 
     @MatrixProjectAccess("projectId")
