@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matrix iframe 联调测试台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Matrix iframe 联调测试台</h1>
+    <div class="controls">
+      <label for="runs">测试场景</label>
+      <select id="runs"><option value="">未运行（空态）</option></select>
+      <button id="refresh">刷新运行列表</button>
+      <button id="reload" disabled>重新加载 iframe</button>
+    </div>
+    <p id="status" role="status"></p>
+  </header>
+  <main>
+    <section id="preview" aria-label="测试需求工作台预览"></section>
+    <aside>
+      <h2>当前联调信息</h2>
+      <dl id="current"></dl>
+      <p id="session" role="status" hidden></p>
+      <div class="log-header"><h2>通信记录</h2><button id="clear">清空</button></div>
+      <ol id="log" aria-label="通信记录"></ol>
+    </aside>
+  </main>
+</body>
+</html>
