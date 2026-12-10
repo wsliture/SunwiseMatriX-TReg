@@ -4,8 +4,8 @@ import {renderAsync} from "docx-preview";
 import {Alert, Button, Space, Spin, Tooltip} from "antd";
 import {MinusOutlined, PlusOutlined, ZoomInOutlined} from "@ant-design/icons";
 import {authenticatedFetch, type DocumentNode} from "./api";
+import {isSourcePreamble, matchesNumberedSourceHeading, matchesSourceHeading} from "./sourceHeadings";
 
-const normalized = (value: string) => value.replace(/\s+/g, "").toLowerCase();
 const MIN_SCALE = 0.4, MAX_SCALE = 1.5, SCALE_STEP = 0.1;
 type ZoomMode = "fit" | "manual";
 
@@ -115,12 +115,17 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
                 .filter(item => !item.closest("table, header, footer"));
             const used = new Set<HTMLElement>();
             for (const node of nodes) {
-                const title = normalized(node.title),
-                    heading = normalized(node.text || `${node.number || ""}${node.title}`),
-                    candidates = paragraphs.filter(item => !used.has(item) && !item.querySelector("a") && normalized(item.textContent || "").includes(title));
-                const reversed = [...candidates].reverse();
-                const element = reversed.find(item => normalized(item.textContent || "") === heading) ||
-                    reversed.find(item => normalized(item.textContent || "").startsWith(heading));
+                const title = node.title.trim();
+                if (!title || isSourcePreamble(node)) continue;
+                const candidates = paragraphs.filter(item => !used.has(item) && !item.querySelector("a")).reverse();
+                // Prefer the source heading even when an older index points to a body paragraph.
+                const numberedHeading = candidates.find(item =>
+                    matchesNumberedSourceHeading(item.textContent || "", node.title, node.number));
+                const inlineHeading = numberedHeading ? undefined : candidates.find(item =>
+                    item.firstElementChild && item.firstElementChild === item.firstChild && item.firstChild.nextSibling &&
+                    matchesNumberedSourceHeading(item.firstElementChild.textContent || "", node.title, node.number));
+                const element = numberedHeading || inlineHeading ||
+                    candidates.find(item => matchesSourceHeading(item.textContent || "", title));
                 if (!element) continue;
                 used.add(element);
                 element.dataset.sourceNodeId = node.id;
@@ -128,18 +133,27 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
                 const anchor = document.createElement("a");
                 anchor.className = "source-heading-link";
                 anchor.href = navigationRef.current.nodeHref?.(node.id) || "#";
-                while (element.firstChild) anchor.appendChild(element.firstChild);
-                if (reading && node.number && node.number !== "PREAMBLE") {
+                if (inlineHeading) {
+                    anchor.appendChild(element.firstChild!);
+                    if (reading) {
+                        const body = element.ownerDocument.createElement("p");
+                        body.style.cssText = element.style.cssText;
+                        while (element.firstChild) body.appendChild(element.firstChild);
+                        element.after(body);
+                    }
+                } else {
+                    while (element.firstChild) anchor.appendChild(element.firstChild);
+                }
+                if (reading && node.number) {
                     element.classList.add("source-reader-numbered-heading");
-                    const existingNumber = anchor.textContent?.trimStart().match(/^\d+(?:\.\d+)*/)?.[0];
-                    if (existingNumber !== node.number) {
+                    if (!numberedHeading && !inlineHeading) {
                         const headingNumber = preview.ownerDocument.createElement("span");
                         headingNumber.className = "workbench-heading-number";
                         headingNumber.textContent = node.number;
                         anchor.prepend(headingNumber, " ")
                     }
                 }
-                element.appendChild(anchor);
+                element.prepend(anchor);
                 anchor.addEventListener("click", event => {
                     if (!isPlainNavigation(event)) return;
                     event.preventDefault();
@@ -150,7 +164,7 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
             const publishSectionText = navigationRef.current.onSectionText;
             if (publishSectionText) {
                 const sections = new Map<string, string>();
-                let sectionId = nodes.find(node => node.number === "PREAMBLE")?.id;
+                let sectionId = nodes.find(isSourcePreamble)?.id;
                 for (const paragraph of preview.querySelectorAll<HTMLElement>("p")) {
                     if (paragraph.closest("header, footer")) continue;
                     sectionId = paragraph.dataset.sourceNodeId || sectionId;
@@ -182,11 +196,15 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
         if (!container.current) return;
         container.current.querySelectorAll(".source-highlight").forEach(item => item.classList.remove("source-highlight"));
         if (!activeNodeId) return;
+        if (nodes.some(node => node.id === activeNodeId && isSourcePreamble(node))) {
+            container.current.querySelector(".docx-wrapper")?.scrollIntoView({block: "start", behavior: "smooth"});
+            return;
+        }
         const target = container.current.querySelector<HTMLElement>(`[data-source-node-id="${CSS.escape(activeNodeId)}"]`);
         const highlight = target?.closest(".source-reader-section") ?? target;
         highlight?.classList.add("source-highlight");
         target?.scrollIntoView({behavior: "smooth", block: "center"})
-    }, [activeNodeId, loading, navigationKey, reading]);
+    }, [activeNodeId, loading, navigationKey, nodes, reading]);
     useEffect(() => {
         if (!reading || loading) return;
         container.current?.querySelectorAll<HTMLElement>(".source-reader-heading[data-source-node-id]").forEach(heading => {

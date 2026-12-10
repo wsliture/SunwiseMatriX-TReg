@@ -14,7 +14,7 @@ type TocEntry = {
     section_path_ids?: string[];
     section_path_titles?: string[]
 };
-type Paragraph = { text: string; paraId?: string; index: number };
+type Paragraph = { text: string; inlineHeading?: string; paraId?: string; index: number };
 type RequirementDraft = {
     id: string;
     businessId: string;
@@ -62,6 +62,20 @@ export const projectScopedStableId = (prefix: string, projectId: string, value: 
     stableId(prefix, `${projectId}:${value}`);
 const asArray = <T>(value: T | T[] | undefined): T[] => value === undefined ? [] : Array.isArray(value) ? value : [value];
 const canonicalSegmentId = (value: string) => value.replace(/__\d+$/, "");
+const normalizeHeading = (value: string) => value.replace(/\s+/g, "").toLowerCase();
+const sectionNumber = (item: TocEntry) => item.segment_id.replace(/^SRS-/, "").replace(/^00+(?=\d)/, "");
+
+function matchesHeadingText(actual: string, expected: string) {
+    return actual === expected || actual === expected.replace(/_{2,}/g, "");
+}
+
+function matchesNumberedHeading(paragraph: Paragraph, item: TocEntry) {
+    const number = sectionNumber(item);
+    const expected = normalizeHeading(number + item.title);
+    const actual = normalizeHeading(paragraph.inlineHeading || paragraph.text);
+    return matchesHeadingText(actual, expected) ||
+        (/^[a-z]$/i.test(number) && matchesHeadingText(actual.replace(/^(附件|附录|appendix)/, ""), expected));
+}
 
 function chapterToc(items: TocEntry[]): TocEntry[] {
     const result: TocEntry[] = [], seen = new Set<string>();
@@ -86,10 +100,39 @@ async function paragraphsOf(file: string): Promise<Paragraph[]> {
     const zip = await JSZip.loadAsync(await readFile(file)), xml = await zip.file("word/document.xml")?.async("string");
     if (!xml) throw new Error("DOCX缺少word/document.xml");
     const doc = parser.parse(xml), body = doc?.["w:document"]?.["w:body"], paragraphs = asArray(body?.["w:p"]);
-    return paragraphs.map((paragraph: any, index) => ({
-        text: textOf(paragraph?.["w:r"]).replace(/\s+/g, " ").trim(),
-        paraId: paragraph?.["@_w14:paraId"], index
-    }))
+    const stylesXml = await zip.file("word/styles.xml")?.async("string");
+    const headingStyles = new Set(asArray<Json>(stylesXml ? parser.parse(stylesXml)?.["w:styles"]?.["w:style"] : undefined)
+        .filter(style => style["@_w:type"] === "character" && /^(?:heading|标题)\s*\d+\s+char$/i.test(style["w:name"]?.["@_w:val"] || ""))
+        .map(style => style["@_w:styleId"]));
+    return paragraphs.map((paragraph: Json, index) => {
+        const runs = asArray<Json>(paragraph?.["w:r"]);
+        const first = runs[0];
+        const heading = headingStyles.has(first?.["w:rPr"]?.["w:rStyle"]?.["@_w:val"]) ? textOf(first["w:t"]).trim() : "";
+        return {
+            text: textOf(runs).replace(/\s+/g, " ").trim(),
+            inlineHeading: heading && textOf(runs.slice(1)).trim() ? heading : undefined,
+            paraId: paragraph?.["@_w14:paraId"], index,
+        };
+    });
+}
+
+function supplementInlineHeadings(toc: TocEntry[], paragraphs: Paragraph[]) {
+    for (const paragraph of paragraphs) {
+        const match = paragraph.inlineHeading?.match(/^(\d+(?:\.\d+)+)\s+(.+)$/);
+        if (!match) continue;
+        const [, number, title] = match;
+        const id = `SRS-${number}`;
+        const parentId = id.slice(0, id.lastIndexOf("."));
+        const parent = toc.find(item => item.segment_id === parentId);
+        if (!parent || toc.some(item => item.segment_id === id)) continue;
+        const next = toc.findIndex((item, index) => index > toc.indexOf(parent) && paragraphs.some(value =>
+            value.index > paragraph.index && matchesNumberedHeading(value, item)));
+        toc.splice(next === -1 ? toc.length : next, 0, {
+            segment_id: id, title, level: parent.level + 1,
+            section_path_ids: [...(parent.section_path_ids || [parentId]), id],
+            section_path_titles: [...(parent.section_path_titles || [parent.title]), title],
+        });
+    }
 }
 
 async function docxFiles(root: string): Promise<string[]> {
@@ -143,10 +186,12 @@ async function indexDocuments(db: Db, projectId: string, workspace: string) {
             const buffer = await readFile(file), paragraphs = await paragraphsOf(file),
                 tocJson = descriptor?.toc ? await readJson(descriptor.toc) : undefined;
             let toc = chapterToc((tocJson?.toc || []) as TocEntry[]);
-            if (!toc.length) toc = paragraphs.filter(item => /^(\d+(?:\.\d+)*)\s+\S/.test(item.text)).map(item => {
-                const match = item.text.match(/^(\d+(?:\.\d+)*)\s+(.+)$/)!;
+            if (!toc.length) toc = paragraphs.map(item => item.inlineHeading || item.text)
+                .filter(text => /^(\d+(?:\.\d+)*)\s+\S/.test(text)).map(text => {
+                const match = text.match(/^(\d+(?:\.\d+)*)\s+(.+)$/)!;
                 return {segment_id: `SRS-${match[1]}`, level: match[1].split(".").length, title: match[2]}
             });
+            supplementInlineHeadings(toc, paragraphs);
             await db.query('insert into "Document" (id,"projectId",name,"objectKey","fileHash","parseStatus","parseError","outline") values ($1,$2,$3,$4,$5,$6,null,$7) on conflict (id) do update set "objectKey"=excluded."objectKey","fileHash"=excluded."fileHash","parseStatus"=excluded."parseStatus","parseError"=null,"outline"=excluded."outline"', [documentId, projectId, path.basename(file), file, hash(buffer.toString("binary")), "READY", JSON.stringify(toc)]);
             await db.query('delete from "DocumentNode" where "documentId"=$1', [documentId]);
             const nodeIds = new Map<string, string>();
@@ -154,15 +199,18 @@ async function indexDocuments(db: Db, projectId: string, workspace: string) {
             for (let order = 0; order < toc.length; order++) {
                 const item = toc[order], sourceRef = `${prefix}::${item.segment_id}`,
                     id = stableId("dn", `${documentId}:${sourceRef}`);
-                const normalized = item.title.replace(/\s+/g, "").toLowerCase();
-                let paragraph = paragraphs.find(value => value.index >= searchFrom && value.text.replace(/\s+/g, "").toLowerCase().includes(normalized));
-                if (!paragraph) paragraph = paragraphs.find(value => value.text.replace(/\s+/g, "").toLowerCase().includes(normalized));
-                if (paragraph) searchFrom = paragraph.index + 1;
                 const pathIds = item.section_path_ids || [],
                     parentRef = pathIds.length > 1 ? `${prefix}::${pathIds[pathIds.length - 2]}` : undefined,
-                    number = item.segment_id.replace(/^SRS-/, "").replace(/^00+(?=\d)/, ""),
+                    number = sectionNumber(item),
                     headingPath = item.section_path_titles || [item.title];
-                await db.query('insert into "DocumentNode" (id,"documentId","sourceRef","number",title,text,level,"parentId","orderIndex","paragraphIndex","paraId","textHash","headingPath") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)', [id, documentId, sourceRef, number === "PREAMBLE" ? null : number, item.title, paragraph?.text, item.level, parentRef ? nodeIds.get(parentRef) || null : null, order, paragraph?.index, paragraph?.paraId, hash(paragraph?.text || item.title), JSON.stringify(headingPath)]);
+                const title = normalizeHeading(item.title);
+                const numbered = (from: number) => paragraphs.find(value => value.index >= from && matchesNumberedHeading(value, item));
+                const unnumbered = (from: number) => paragraphs.find(value =>
+                    value.index >= from && matchesHeadingText(normalizeHeading(value.inlineHeading || value.text), title));
+                const paragraph = title && (numbered(searchFrom) || unnumbered(searchFrom) || numbered(0) || unnumbered(0)) || undefined;
+                if (paragraph) searchFrom = Math.max(searchFrom, paragraph.index + 1);
+                const headingText = paragraph?.inlineHeading || paragraph?.text;
+                await db.query('insert into "DocumentNode" (id,"documentId","sourceRef","number",title,text,level,"parentId","orderIndex","paragraphIndex","paraId","textHash","headingPath") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)', [id, documentId, sourceRef, number === "PREAMBLE" ? null : number, item.title, headingText, item.level, parentRef ? nodeIds.get(parentRef) || null : null, order, paragraph?.index, paragraph?.paraId, hash(headingText || item.title), JSON.stringify(headingPath)]);
                 nodeIds.set(sourceRef, id)
             }
         } catch (error) {

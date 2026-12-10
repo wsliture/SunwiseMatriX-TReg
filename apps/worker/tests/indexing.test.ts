@@ -1,4 +1,5 @@
-import {mkdir, mkdtemp, rm} from "node:fs/promises";
+import {mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
+import JSZip from "jszip";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {describe, expect, it} from "vitest";
@@ -55,6 +56,52 @@ describe("review node migration planning", () => {
 });
 
 describe("project indexing transaction", () => {
+    it("anchors a numbered heading after a parent paragraph that mentions its title", async () => {
+        const temporaryRoot = await mkdtemp(path.join(tmpdir(), "matrix-heading-"));
+        const workspace = path.join(temporaryRoot, "workspace");
+        const nodes: unknown[][] = [];
+        const client = {
+            query: async (sql: string, values: unknown[] = []) => {
+                if (sql.startsWith('insert into "DocumentNode"')) nodes.push(values);
+                return {rowCount: 1, rows: []};
+            },
+            release: () => undefined,
+        };
+        try {
+            const data = path.join(workspace, ".matrix", "data");
+            await mkdir(data, {recursive: true});
+            const tocPath = path.join(data, "toc.json");
+            const file = path.join(workspace, "source.docx");
+            await writeFile(path.join(data, "source-artifacts.json"),
+                JSON.stringify({primary_document: {path: file, toc_path: tocPath}}));
+            await writeFile(tocPath, JSON.stringify({toc: [
+                {segment_id: "SRS-3.2.1", level: 3, title: "初始化功能"},
+                {segment_id: "SRS-3.2.1.1", level: 4, title: "80C32 __控制器初始化"},
+                {segment_id: "SRS-C", level: 1, title: "遥测参数处理公式说明"},
+            ]}));
+            const zip = new JSZip();
+            zip.file("word/document.xml", `<w:document><w:body>
+                <w:p><w:r><w:t>3.2.1 初始化功能</w:t></w:r></w:p>
+                <w:p><w:r><w:t>初始化功能包括：80C32 控制器初始化、端口初始化等。</w:t></w:r></w:p>
+                <w:p><w:r><w:t>3.2.1.1 80C32 控制器初始化</w:t></w:r></w:p>
+                <w:p><w:r><w:rPr><w:rStyle w:val="11"/></w:rPr><w:t>3.2.1.2 上行数据块处理</w:t></w:r><w:r><w:t>上行参数数据块分为两种：</w:t></w:r></w:p>
+                <w:p><w:r><w:t>附件 C    遥测参数处理公式说明</w:t></w:r></w:p>
+            </w:body></w:document>`);
+            zip.file("word/styles.xml", '<w:styles><w:style w:type="character" w:styleId="11"><w:name w:val="标题 4 Char"/></w:style></w:styles>');
+            await writeFile(file, await zip.generateAsync({type: "nodebuffer"}));
+            await indexProject({connect: async () => client} as any, "project-a", workspace);
+            expect(nodes[1]?.[5]).toBe("3.2.1.1 80C32 控制器初始化");
+            expect(nodes[1]?.[9]).toBe(2);
+            expect(nodes[2]?.[9]).toBe(3);
+            expect(nodes[2]?.slice(2, 8)).toEqual([
+                "primary::SRS-3.2.1.2", "3.2.1.2", "上行数据块处理", "3.2.1.2 上行数据块处理", 4, nodes[0]?.[0],
+            ]);
+            expect(nodes[3]?.[9]).toBe(4);
+        } finally {
+            await rm(temporaryRoot, {recursive: true, force: true});
+        }
+    });
+
     it("locks the project row before replacing index data", async () => {
         const temporaryRoot = await mkdtemp(path.join(tmpdir(), "matrix-indexing-"));
         const queries: string[] = [];
