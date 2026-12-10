@@ -1,3 +1,7 @@
+import {randomUUID} from "node:crypto";
+import {mkdir, realpath, rm, stat, writeFile} from "node:fs/promises";
+import path from "node:path";
+import type {FastifyRequest} from "fastify";
 import {MatrixProjectAccess} from "./matrix-project-access.js";
 import {BadRequestException, ConflictException, Controller, ForbiddenException, Get, Injectable, Param, Post, Req, Body} from "@nestjs/common";
 import {Queue} from "bullmq";
@@ -38,6 +42,10 @@ async function runner<T>(path: string, body: unknown): Promise<T> {
     if (!response.ok || result.ok === false) throw new BadRequestException(result.error || `确定性执行服务返回 ${response.status}`);
     return result
 }
+
+const unfinishedEdit = (projectId: string) => ({projectId, OR: [
+    {status: {in: ["QUEUED" as const, "RUNNING" as const]}}, {draftStatus: "PUBLISH_FAILED" as const}
+]});
 
 @Injectable()
 export class Phase2EditsService {
@@ -86,6 +94,7 @@ export class Phase2EditsService {
             await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId} FOR UPDATE`;
             const activeGeneration = await tx.phase2Run.findFirst({where: {projectId, status: {in: ["QUEUED", "RUNNING"]}}});
             if (activeGeneration) throw new ConflictException("该项目已有生成任务");
+            if (await tx.phase2EditRun.findFirst({where: unfinishedEdit(projectId)})) throw new ConflictException("该项目已有编辑任务");
             const created = await tx.phase2EditRun.create({data: {projectId, userId: user.id,
                 targetBusinessId: node.businessId, operation: body.operation, expectedRevision: body.expected_revision,
                 request: request as any}});
@@ -108,7 +117,14 @@ export class Phase2EditsService {
 
     async inlineDescribe(projectId: string) {
         const project = await this.db.project.findUniqueOrThrow({where: {id: projectId}});
-        return runner<any>("/v1/phase2/editor/inline-describe", {directory: project.workspacePath})
+        const [descriptor, activeEdit, report] = await Promise.all([
+            runner<any>("/v1/phase2/editor/inline-describe", {directory: project.workspacePath}),
+            this.db.phase2EditRun.findFirst({where: unfinishedEdit(projectId), orderBy: {createdAt: "desc"},
+                select: {id: true}}),
+            stat(path.join(project.workspacePath, ".matrix", "reports", "phase2-test-requirements.docx")).catch(() => null)
+        ]);
+        return {...descriptor, upload_available: Boolean(report?.isFile() && report.size && !activeEdit),
+            active_edit_run_id: activeEdit?.id}
     }
 
     async createBatch(projectId: string, user: {id: string; role: string}, body: any) {
@@ -159,6 +175,7 @@ export class Phase2EditsService {
             if (activeGeneration?.id !== generation?.id || activeGeneration?.currentStage === "resume_queued") {
                 throw new ConflictException("生成任务状态已变化，请刷新后重试");
             }
+            if (await tx.phase2EditRun.findFirst({where: unfinishedEdit(projectId)})) throw new ConflictException("该项目已有编辑任务");
             const created = await tx.phase2EditRun.create({data: {projectId, userId: user.id, targetBusinessId: "phase2-document",
                 operation: "batch", expectedRevision: body.expected_revision, request: request as any}});
             if (!generationMode) await tx.project.update({where: {id: projectId}, data: {status: "REBUILDING"}});
@@ -169,6 +186,77 @@ export class Phase2EditsService {
         });
         await queue.add("phase2-edit", {editRunId: run.id}, {jobId: run.id, removeOnComplete: 100, removeOnFail: 100});
         return {...run, publicationStatus: "QUEUED" as const}
+    }
+
+    async upload(projectId: string, user: {id: string; role: string}, req: FastifyRequest) {
+        if (!["ADMIN", "REVIEWER"].includes(user.role)) throw new ForbiddenException("当前角色没有编辑权限");
+        if (!req.isMultipart()) throw new BadRequestException("请上传 DOCX 文件");
+        let revision = "", contents: Buffer | undefined, invalidPart = false;
+        try {
+            for await (const part of req.parts({limits: {files: 1, fields: 1, fileSize: 32 * 1024 * 1024}})) {
+                if (part.type === "file") {
+                    if (part.fieldname === "file" && /\.docx$/i.test(part.filename)) {
+                        contents = await part.toBuffer();
+                    } else {
+                        invalidPart = true;
+                        part.file.resume();
+                    }
+                } else if (part.fieldname === "expected_revision" && typeof part.value === "string") {
+                    revision = part.value;
+                } else {
+                    invalidPart = true;
+                }
+            }
+        } catch {
+            throw new BadRequestException("上传内容无效或 DOCX 超过 32 MiB");
+        }
+        if (invalidPart) throw new BadRequestException("请提交单个 DOCX 文件和当前版本");
+        if (!contents?.length || !revision || revision.length > 128) throw new BadRequestException("缺少 DOCX 文件或当前版本");
+        const project = await this.db.project.findUniqueOrThrow({where: {id: projectId}});
+        const id = randomUUID();
+        const directory = await realpath(project.workspacePath);
+        const matrix = path.join(directory, ".matrix");
+        if (await realpath(matrix).catch(() => matrix) !== matrix) throw new BadRequestException("项目数据目录无效");
+        const published = await stat(path.join(matrix, "reports", "phase2-test-requirements.docx")).catch(() => null);
+        if (!published?.isFile() || !published.size) {
+            throw new ConflictException("当前项目还没有正式需求文档");
+        }
+        const pending = path.join(matrix, "history", "uploads");
+        await mkdir(pending, {recursive: true});
+        if (await realpath(pending) !== pending) throw new BadRequestException("上传目录无效");
+        const uploadPath = path.join(pending, `${id}.docx`);
+        await writeFile(uploadPath, contents, {flag: "wx"});
+        const request = {directory, upload_id: id, expected_revision: revision};
+        try {
+            await runner("/v1/phase2/editor/validate-upload", request);
+            const run = await this.db.$transaction(async tx => {
+                await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId} FOR UPDATE`;
+                const [generation, edit] = await Promise.all([
+                    tx.phase2Run.findFirst({where: {projectId, status: {in: ["QUEUED", "RUNNING"]}}}),
+                    tx.phase2EditRun.findFirst({where: unfinishedEdit(projectId)})
+                ]);
+                if (generation || edit) throw new ConflictException("项目存在进行中的任务或待处理的编辑稿");
+                const created = await tx.phase2EditRun.create({data: {id, projectId, userId: user.id,
+                    targetBusinessId: "phase2-document", operation: "upload", expectedRevision: revision, request}});
+                await tx.project.update({where: {id: projectId}, data: {status: "REBUILDING"}});
+                await tx.auditLog.create({data: {userId: user.id, action: "PHASE2_DOCX_UPLOAD", resourceType: "Project",
+                    resourceId: projectId, detail: {runId: id}}});
+                return created
+            });
+            try {
+                await queue.add("phase2-edit", {editRunId: id}, {jobId: id, removeOnComplete: 100, removeOnFail: 100});
+            } catch (error) {
+                await this.db.$transaction([
+                    this.db.phase2EditRun.update({where: {id}, data: {status: "FAILED", errorMessage: "上传任务入队失败", finishedAt: new Date()}}),
+                    this.db.project.update({where: {id: projectId}, data: {status: project.status}})
+                ]);
+                throw error;
+            }
+            return {...run, publicationStatus: "QUEUED" as const}
+        } catch (error) {
+            await rm(uploadPath, {force: true});
+            throw error
+        }
     }
 
     async get(id: string) {
@@ -224,6 +312,11 @@ export class Phase2EditsController {
     @Post("projects/:projectId/phase2-edits/batch") createBatch(@Param("projectId") projectId: string, @Req() req: any, @Body() body: any) {
         return this.edits.createBatch(projectId, req.user, body)
     }
+    @MatrixProjectAccess("projectId")
+    @Post("projects/:projectId/phase2-edits/upload") upload(@Param("projectId") projectId: string, @Req() req: FastifyRequest & {user: {id: string; role: string}}) {
+        return this.edits.upload(projectId, req.user, req)
+    }
+
     @MatrixProjectAccess("runId", "editRun")
     @Get("phase2-edit-runs/:runId") get(@Param("runId") runId: string) { return this.edits.get(runId) }
     @MatrixProjectAccess("runId", "editRun")

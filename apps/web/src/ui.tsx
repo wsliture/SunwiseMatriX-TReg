@@ -1,3 +1,4 @@
+import { groupConsecutiveCoverageIds } from "./coverageIds";
 import {MatrixIframeReview} from "./MatrixIframeReview";
 import {useContext} from "react";
 import {ProjectIdentity} from "./projectIdentity";
@@ -978,6 +979,10 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         window.addEventListener("beforeunload", warnAboutUnsubmittedForm);
         return () => window.removeEventListener("beforeunload", warnAboutUnsubmittedForm)
     }, [documentEditing]);
+    useEffect(() => {
+        const active = inlineEditor.data?.active_edit_run_id;
+        if (active && !editRunId && !inlineEditor.isFetching) setEditRunId(active)
+    }, [inlineEditor.data?.active_edit_run_id, inlineEditor.isFetching, editRunId]);
     const editRun = useQuery({queryKey: ["phase2-edit-run", editRunId],
         queryFn: () => api<Phase2EditRun>(`/phase2-edit-runs/${editRunId}`), enabled: Boolean(editRunId),
         refetchInterval: query => (["QUEUED", "RUNNING"] as string[]).includes(query.state.data?.status || "") ? 1000 : false});
@@ -993,6 +998,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             void qc.invalidateQueries({queryKey: ["phase2-editor-inline", id]});
             void qc.invalidateQueries({queryKey: ["review-data", id]});
             void qc.invalidateQueries({queryKey: ["reviews", id]});
+            void qc.invalidateQueries({queryKey: ["project", id]});
+            void qc.invalidateQueries({queryKey: ["requirement-revisions", id]});
+            void qc.invalidateQueries({queryKey: ["trace-links", id]});
             setPublicationSucceeded(true)
         } else if (editRun.data?.status === "CANCELLED" && editRun.data?.currentStage === "discarded") {
             stopEditActivity(); clearEditingDraft(); setSubmissionLocked(false); setDocumentEditing(false);
@@ -1018,6 +1026,20 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             requirement_operations: requirementOperations.map(({draft_key: _draftKey, ...operation}) => operation),
             reference_operations: referenceOperations.map(({draft_key: _draftKey, ...operation}) => operation)})
     }), onMutate: () => setSubmissionLocked(true), onSuccess: run => setEditRunId(run.id), onError: error => { setSubmissionLocked(false); message.error(error.message) }});
+    const uploadInput = useRef<HTMLInputElement>(null);
+    const [pendingUpload, setPendingUpload] = useState<{file: File; revision: string}>();
+    const [uploadFeedback, uploadFeedbackHolder] = message.useMessage();
+    const uploadRequirements = useMutation({
+        mutationFn: ({file, revision}: {file: File; revision: string}) => {
+            const body = new FormData();
+            body.append("expected_revision", revision);
+            body.append("file", file);
+            return api<Phase2EditRun>(`/projects/${id}/phase2-edits/upload`, {method: "POST", body})
+        },
+        onMutate: () => { setPublicationSucceeded(false); setSubmissionLocked(true) },
+        onSuccess: run => setEditRunId(run.id),
+        onError: error => { setSubmissionLocked(false); uploadFeedback.error(error.message) }
+    });
     const retryPublication = useMutation({mutationFn: () => api<Phase2EditRun>(`/phase2-edit-runs/${editRunId}/retry`, {method: "POST"}),
         onMutate: () => setSubmissionLocked(true),
         onSuccess: run => { setEditRunId(run.id); void editRun.refetch() }, onError: error => { setSubmissionLocked(false); message.error(error.message) }});
@@ -1091,7 +1113,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         sourceCounts = useMemo(() => {
             const counts = new Map<string, number>();
             for (const link of data.data?.links || []) {
-                if (visibleIds.has(link.targetNodeId) && link.targetNode.nodeType === "requirement") {
+                if (visibleIds.has(link.targetNodeId) && (link.targetNode.nodeType === "requirement" || link.targetNode.artifact === "hardware-interface-model.json")) {
                     counts.set(link.sourceNodeId, (counts.get(link.sourceNodeId) || 0) + 1);
                 }
             }
@@ -1283,6 +1305,22 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             if (resolved.invalidSource) message.warning("链接指向的源文档或章节已不存在");
         }
     }, [id, searchParams, locationParams, data.data, requirements, visibleIds]);
+    const coverageSources = useMemo(() => new Map((data.data?.documents || [])
+        .flatMap(document => document.nodes.map(node => [node.sourceRef, node] as const))), [data.data?.documents]);
+    const coverageTargets = useMemo(() => {
+        const matches = new Map<string, Map<string, TraceLink>>();
+        for (const link of data.data?.links || []) {
+            if (!visibleIds.has(link.targetNodeId)) continue;
+            const {sourceRef} = link.sourceNode;
+            const id = link.targetNode.artifact === "hardware-interface-model.json"
+                ? link.targetNode.content?.interface_id : link.targetNode.businessId;
+            if (typeof id !== "string") continue;
+            const row = matches.get(sourceRef) || new Map<string, TraceLink>();
+            row.set(id, link);
+            matches.set(sourceRef, row)
+        }
+        return matches
+    }, [data.data?.links, visibleIds]);
     const uniqueTraceLinks = [...new Map((trace.data || []).filter(link => visibleIds.has(link.targetNodeId)).map(link => [link.targetNodeId, link])).values()],
         sectionLinks = uniqueTraceLinks.filter(link => link.targetNode.nodeType !== "requirement"),
         requirementLinks = uniqueTraceLinks.filter(link => link.targetNode.nodeType === "requirement"),
@@ -1387,6 +1425,29 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         onBlurCapture={documentEditing ? stopEditActivity : undefined}><Phase2DocumentRenderer
         chapters={chapters} links={data.data?.links || []} hideTitle={embedded} workbenchRequirementIds={workbenchRequirementIds}
         activeId={selectedRequirement?.id} sourceHref={link => sourceHref(link.sourceNode.document?.id, link.sourceNodeId)} onSource={gotoSource} onEvaluate={isMatrix ? undefined : openEvaluation} evaluationDisabled={generationActive}
+        renderCoverageCell={(row, column, value) => {
+            if (column === 0 && value === "主SRS") return "需求规格说明";
+            if (column === 1) {
+                const node = coverageSources.get(row.sourceRef);
+                return node ? <BrowseLink to={sourceHref(node.documentId, node.id)}
+                    onFollow={() => { setDocumentId(node.documentId); setSource(node.id); setSourceNavigationKey(key => key + 1) }}>{value}</BrowseLink> : value
+            }
+            if (column !== 3 || !row.targetIds.length) return value;
+            const matches = coverageTargets.get(row.sourceRef);
+            const targetLink = (identifier: string) => {
+                const link = matches?.get(identifier);
+                return link ? <BrowseLink to={requirementHref(link.targetNodeId)}
+                    onFollow={() => gotoRequirement(link.targetNodeId)}>{identifier}</BrowseLink> : identifier
+            };
+            return groupConsecutiveCoverageIds(row.targetIds).map(({label, ids}, index) =>
+                <div key={`${label}:${index}`}>{ids.length === 1 ? targetLink(ids[0]) :
+                    <Popover trigger="click" title="选择需求标识"
+                             content={<div className="phase2-coverage-options">
+                                 {ids.map(identifier => <div key={identifier}>{targetLink(identifier)}</div>)}
+                             </div>}>
+                        <Button type="link" size="small" className="phase2-coverage-range">{label}</Button>
+                    </Popover>}</div>)
+        }}
         reviewScores={reviewScores} editing={documentEditing} drafts={editorDrafts}
         onDraft={(binding, value) => { if (interactionLocked) return; recordEditActivity(); setEditorDrafts(current => ({...current, [binding.edit_key]: value})) }}
         onEditSources={binding => {
@@ -1613,7 +1674,20 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                     disabled={interactionLocked || inlineEditor.isLoading} loading={inlineEditor.isLoading}
                     onClick={() => { setPublicationSucceeded(false); setEditorDrafts({}); setDraftExpectedRevision(inlineEditor.data?.revision);
                         setDraftExpectedArtifactRevisions(inlineEditor.data?.artifact_revisions); setDocumentEditing(true) }}>编辑文档</Button>
-            <Button icon={<UploadOutlined/>} disabled>上传需求文档</Button>
+            <input ref={uploadInput} type="file" accept=".docx" hidden onChange={event => {
+                const file = event.currentTarget.files?.[0], revision = inlineEditor.data?.revision;
+                event.currentTarget.value = "";
+                if (!file || !revision) return;
+                if (!/\.docx$/i.test(file.name) || file.size > 32 * 1024 * 1024) {
+                    void uploadFeedback.error("请选择 32 MiB 以内的 DOCX 文件");
+                    return
+                }
+                setPendingUpload({file, revision})
+            }}/>
+            <Button icon={<UploadOutlined/>} aria-label="上传需求文档" loading={uploadRequirements.isPending}
+                    disabled={interactionLocked || generationActive || documentEditing || requirementsDownloadUnavailable ||
+                        !inlineEditor.data?.upload_available || !inlineEditor.data.revision || !["ADMIN", "REVIEWER"].includes(currentUser?.role || "")}
+                    onClick={() => uploadInput.current?.click()}>上传需求文档</Button>
             <Tooltip title={requirementsDownloadUnavailable ? "需求文档尚未生成，请完成生成流程后再下载" : "下载第三方测试需求 DOCX"}><Button icon={<DownloadOutlined/>}
                     disabled={interactionLocked || generationActive || requirementsDownloadUnavailable} loading={downloadRequirements.isPending}
                     onClick={() => downloadRequirements.mutate()}>下载需求文档</Button></Tooltip>
@@ -1792,6 +1866,15 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 saveInlineEdit.mutate()
             }}>
             <p>保存当前修改并重建测试需求文档。</p>
+        </Modal>
+        {uploadFeedbackHolder}
+        <Modal open={Boolean(pendingUpload)} title="覆盖当前测试需求文档？" okText="上传并覆盖" cancelText="取消"
+               onCancel={() => setPendingUpload(undefined)} onOk={() => {
+                   if (!pendingUpload) return;
+                   uploadRequirements.mutate(pendingUpload);
+                   setPendingUpload(undefined)
+               }}>
+            旧版可在历史版本中查看。上传稿缺失的非功能章节会清空，原文追溯关系会根据上传稿中的覆盖表重新建立。
         </Modal>
         {editRun.isError && <Alert type="error" showIcon message="无法获取重建状态" description={editRun.error.message}
             action={<Button size="small" loading={editRun.isFetching} onClick={() => void editRun.refetch()}>刷新状态</Button>}/>}

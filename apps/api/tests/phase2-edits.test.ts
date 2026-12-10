@@ -10,7 +10,7 @@ function editingFixture() {
     const tx = {
         $queryRaw: vi.fn(),
         phase2Run: {findFirst: vi.fn()},
-        phase2EditRun: {create},
+        phase2EditRun: {create, findFirst: vi.fn()},
         project: {update: vi.fn()},
         auditLog: {create: vi.fn()}
     };

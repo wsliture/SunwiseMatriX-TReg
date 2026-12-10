@@ -29,6 +29,7 @@ export type Phase2Block = {
     rows?: string[][];
     cells?: { text: string; colSpan?: number; rowSpan?: number }[][];
     rowAnchorIds?: (string | undefined)[];
+    coverageRows?: {sourceRef: string; targetIds: string[]}[];
     rowSourceBindings?: (Phase2EditBinding | undefined)[];
     parts?: Phase2TextPart[];
     itemBindings?: (Phase2EditBinding | undefined)[];
@@ -128,8 +129,13 @@ function appendOpenQuestions(block: Phase2Block | undefined, questions: string[]
 const headingWithNumber = (blocks: Phase2Block[], number: string) => blocks.find(block => block.type === "heading" && text(block.text).startsWith(`${number} `));
 const firstHeading = (blocks: Phase2Block[]) => blocks.find(block => block.type === "heading");
 
+function stripFunctionalFlowLabel(value: string, index: number): string {
+    if (index >= 26) return value;
+    return value.replace(new RegExp(`^(?:${alpha(index)}[.．](?:\\s+|(?=\\p{Script=Han})))+`, "u"), "")
+}
+
 export function formatFunctionalFlowItems(value: unknown): string[] {
-    const items = flowList(value).map(item => item.replace(/[。；]+$/u, "").trimEnd()).filter(Boolean);
+    const items = flowList(value).map((item, index) => stripFunctionalFlowLabel(item, index).replace(/[。；]+$/u, "").trimEnd()).filter(Boolean);
     if (!items.length || items.every(item => item === "无")) return ["无。"];
     if (items.length === 1) return [`${items[0]}。`];
     return items.map((item, index) => `${alpha(index)}. ${item}${index === items.length - 1 ? "。" : "；"}`)
@@ -230,14 +236,20 @@ function chapter1(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
         richParagraph([{text: "c. 委托单位："}, editablePart(data.model_name, rootBinding("model_name", data.model_name)), {text: "项目办；"}]),
         richParagraph([{text: "d. 委托单位地址："}, editablePart(data.client_address, rootBinding("client_address", data.client_address)), {text: "；"}]), paragraph("e. 缩略语："), paragraph("CSCI：计算机软件配置项；"), paragraph("TR：测试需求；"), paragraph("IF：接口。"),
         paragraph("f. 本文档适用的系统和计算机软件配置项（CSCI）："), richParagraph([{text: "本文档适用的系统是"}, editablePart(data.system_name, rootBinding("system_name", data.system_name)), {text: "，对应的软件配置项为"}, editablePart(csci, rootBinding("csci_names", data.csci_names, "list_item")), {text: "。"}]),
-        heading("1.2 文档概述", 2), richParagraph([{text: "本文是"}, editablePart(data.software_name_and_id, rootBinding("software_name_and_id", data.software_name_and_id)), {text: "的第三方测试需求，文中描述了该软件的测试范围，定义软件测试项及测试要求，为后续用例设计提供测试依据。本文档适用的代码版本为V"}, editablePart(data.code_version, rootBinding("code_version", data.code_version)), {text: "。"}]),
+        heading("1.2 文档概述", 2), typeof data.document_summary === "string" ? richParagraph([
+            editablePart(data.document_summary, rootBinding("document_summary", data.document_summary, "multiline")),
+            {text: "本文档适用的代码版本为V"}, editablePart(data.code_version, rootBinding("code_version", data.code_version)), {text: "。"}
+        ]) : richParagraph([{text: "本文是"}, editablePart(data.software_name_and_id, rootBinding("software_name_and_id", data.software_name_and_id)), {text: "的第三方测试需求，文中描述了该软件的测试范围，定义软件测试项及测试要求，为后续用例设计提供测试依据。本文档适用的代码版本为V"}, editablePart(data.code_version, rootBinding("code_version", data.code_version)), {text: "。"}]),
         heading("1.3 依据文件和引用文档", 2), {type: "reference_list", references,
             referenceBinding: {container_key: editKey({artifact, field: "references"}), node_id: root?.id}},
-        heading("1.4 测试需求概述", 2), paragraph("依据委托方的要求，针对被测试软件，确定的测试级别为配置项测试，测试类型及其要求如下："),
+        heading("1.4 测试需求概述", 2), ...(Array.isArray(data.test_overview) ? data.test_overview.flatMap((item: Json) => {
+            const block = item.kind === "table" ? normalizedTable(item, "测试类型总结表") : paragraph(text(item.text));
+            return block ? [block] : []
+        }) : [paragraph("依据委托方的要求，针对被测试软件，确定的测试级别为配置项测试，测试类型及其要求如下："),
         table("表1-1  测试类型总结表", ["序号", "测试类型标识", "测试类型"], TEST_TYPES.map((item, index) => [index + 1, ...item])),
         paragraph("注：ALL为固定符号，不需要改变；YYY为表明所描述需求项意义的符号，需要根据具体需求项进行更改；XXX为当前需求项序号；"),
         paragraph("软件测试项对应的测试要求包括测试充分性要求和测试终止要求两部分。"), paragraph("a. 测试充分性要求，分为如下5个方面："),
-        ...["C1：针对上述测试类型，按照《军用软件测评实验室测评过程和技术能力要求》中的规定，设计的测试用例尽可能多地覆盖该测试类型中的要求；", "C2：测试过程中的所有需求项均被覆盖；", "C3：测试需求项测试需要设计有效等价类用例；", "C4：测试需求项测试设计的用例需要包括有效等价类、无效等价类；", "C5：测试需求项测试设计的用例需要包括边界数据值；", "b. 测试终止要求，分为如下3个方面：", "Z1：测试需求项的测试用例按照所设计的操作步骤完成，测试正常终止；", "Z2：测试需求项存在测试用例不能按照所设计的操作步骤完成，测试异常终止；", "Z3：不具备测试条件，不列入本次测试内容。"].map(paragraph)
+        ...["C1：针对上述测试类型，按照《军用软件测评实验室测评过程和技术能力要求》中的规定，设计的测试用例尽可能多地覆盖该测试类型中的要求；", "C2：测试过程中的所有需求项均被覆盖；", "C3：测试需求项测试需要设计有效等价类用例；", "C4：测试需求项测试设计的用例需要包括有效等价类、无效等价类；", "C5：测试需求项测试设计的用例需要包括边界数据值；", "b. 测试终止要求，分为如下3个方面：", "Z1：测试需求项的测试用例按照所设计的操作步骤完成，测试正常终止；", "Z2：测试需求项存在测试用例不能按照所设计的操作步骤完成，测试异常终止；", "Z3：不具备测试条件，不列入本次测试内容。"].map(paragraph)])
     ]
 }
 
@@ -245,9 +257,14 @@ function chapter2(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
     const root = lookup.root(artifact),
         blocks: Phase2Block[] = [heading("2 系统概述", 1, root?.id, refs(data), root?.businessId, true), heading("2.1 运行环境说明", 2)];
     const rootBinding = (field: string, value: unknown, kind?: Phase2EditBinding["kind"]) => binding(artifact, root?.id, field, value, {}, kind);
+    const frequency = text(data.processor_frequency);
+    // Earlier uploads could capture the start of subsection b in the frequency field.
+    const carriedMemory = data.uploaded_docx && frequency.match(/^(.*?)\s+b[.、]\s*(.+)$/iu);
+    const processorFrequency = carriedMemory && text(data.memory_io_summary).startsWith(carriedMemory[2])
+        ? carriedMemory[1] : frequency;
     blocks[0].sourceBinding = rootBinding("source_refs", refs(data), "source_refs");
     blocks.push(richParagraph([editablePart(data.system_relationship, rootBinding("system_relationship", data.system_relationship, "multiline"))]),
-        richParagraph([{text: "a. CPU："}, editablePart(data.processor_type, rootBinding("processor_type", data.processor_type)), {text: "，主频："}, editablePart(data.processor_frequency, rootBinding("processor_frequency", data.processor_frequency))]),
+        richParagraph([{text: "a. CPU："}, editablePart(data.processor_type, rootBinding("processor_type", data.processor_type)), {text: "，主频："}, editablePart(processorFrequency, rootBinding("processor_frequency", processorFrequency))]),
         richParagraph([{text: "b. "}, editablePart(data.memory_io_summary, rootBinding("memory_io_summary", data.memory_io_summary, "multiline")), {text: formatChapter2MemoryReference(data.memory_io_summary, data.memory_io_tables?.length || 0)}]));
     (data.memory_io_tables || []).forEach((item: Json, index: number) => {
         const value = normalizedTable(item, `存储器及I/O说明表${index + 1}`);
@@ -272,7 +289,30 @@ function chapter2(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
         allow_add_column: false, allow_delete_column: false,
         row_keys: (interrupt.rows || []).map((_, rowIndex) => editKey({artifact, field: `interrupts.${rowIndex}`})), column_keys: [], new_row_columns: interrupt.columns};
     blocks.push(paragraph("c. 中断使用情况如下表："), interrupt);
-    blocks.push(heading("2.2 软件概述", 2), richParagraph([editablePart(data.software_name_and_id, rootBinding("software_name_and_id", data.software_name_and_id)), {text: "的软件级别为"}, editablePart(data.software_level, rootBinding("software_level", data.software_level)), {text: "，采用"}, editablePart(data.programming_language, rootBinding("programming_language", data.programming_language)), {text: "开发。"}]), paragraph("软件主要功能如下："), ...list(data.subsystem_and_software_functions).map((item, index) => richParagraph([{text: `${alpha(index)}. `}, editablePart(item, rootBinding(`subsystem_and_software_functions.${index}`, item, "list_item")), {text: /[；。]$/.test(item) ? "" : "；"}])), heading("2.3 开发环境概述", 2), richParagraph([editablePart(data.development_platform, rootBinding("development_platform", data.development_platform)), {text: "，"}, editablePart(data.compilation_environment, rootBinding("compilation_environment", data.compilation_environment)), {text: "。"}]));
+    const developer = text(data.developer_unit_name);
+    const platform = text(data.development_platform), compilation = text(data.compilation_environment);
+    blocks.push(
+        heading("2.2 软件概述", 2),
+        richParagraph([
+            editablePart(data.software_name_and_id, rootBinding("software_name_and_id", data.software_name_and_id)),
+            {text: "的软件级别为"}, editablePart(data.software_level, rootBinding("software_level", data.software_level)),
+            {text: "，采用"}, editablePart(data.programming_language, rootBinding("programming_language", data.programming_language)),
+            {text: developer ? `开发，研制单位为${developer}。` : "开发。"}
+        ]),
+        paragraph("软件主要功能如下："),
+        ...list(data.subsystem_and_software_functions).map((item, index) => richParagraph([
+            {text: `${alpha(index)}. `}, editablePart(item, rootBinding(`subsystem_and_software_functions.${index}`, item, "list_item")),
+            {text: /[；。]$/.test(item) ? "" : "；"}
+        ])),
+        heading("2.3 开发环境概述", 2),
+        richParagraph([
+            {text: platform ? "软件开发平台为" : ""},
+            editablePart(platform, rootBinding("development_platform", platform)),
+            {text: (platform && compilation ? "，" : "") + (compilation ? "编译环境为" : "")},
+            editablePart(compilation, rootBinding("compilation_environment", compilation)),
+            {text: platform || compilation ? "。" : ""}
+        ])
+    );
     return blocks
 }
 
@@ -346,6 +386,11 @@ async function hydrateHardwareTables(data: Json): Promise<string[]> {
         for (const topic of item.topics || []) tables.push(...(topic.input_tables || []), ...(topic.output_tables || []))
     }
     await Promise.all(tables.map(async item => {
+        if (typeof item.table_html === "string" && typeof item.table_xml === "string") {
+            const parsed = parseDocxTableXml(item.table_xml);
+            if (parsed) Object.assign(item, parsed);
+            return;
+        }
         if (Array.isArray(item.columns) && Array.isArray(item.rows)) return;
         const assetPath = text(item.table_asset?.path);
         if (!assetPath) { item.__unavailable = true; warnings.push(`跳过缺少资源的硬件表格：${text(item.title) || "未命名表格"}`); return }
@@ -446,7 +491,7 @@ function functional(data: Json, artifact: string, lookup: ReturnType<typeof maps
         blocks.push(heading(`${number}.1 输入流说明`, 5), {
             type: "list",
             items: inputItems,
-            itemBindings: inputItems.map((_, index) => leafBinding(`input_flow.${index}`, content.input_flow?.[index], "list_item"))
+            itemBindings: inputItems.map((_, index) => leafBinding(`input_flow.${index}`, stripFunctionalFlowLabel(text(content.input_flow?.[index]), index), "list_item"))
         }, heading(`${number}.2 处理`, 5));
         const tableList: Json[] = content.tables || [];
         const tables = new Map<string, {item: Json; index: number}>(tableList.map((item: Json, index: number) => [text(item.table_id), {item, index}]));
@@ -514,8 +559,10 @@ function functional(data: Json, artifact: string, lookup: ReturnType<typeof maps
         blocks.push(heading(`${number}.3 输出流说明`, 5), {
             type: "list",
             items: outputItems,
-            itemBindings: outputItems.map((_, index) => leafBinding(`output_flow.${index}`, content.output_flow?.[index], "list_item"))
-        }, heading(`${number}.4 测试要求`, 5), paragraph("测试充分性要求：C1、C2；"), paragraph("测试终止要求：Z1、Z2；"), paragraph("优先级：所有需求项为低优先级。"))
+            itemBindings: outputItems.map((_, index) => leafBinding(`output_flow.${index}`, stripFunctionalFlowLabel(text(content.output_flow?.[index]), index), "list_item"))
+        }, heading(`${number}.4 测试要求`, 5), paragraph(`测试充分性要求：${content.test_requirements?.sufficiency ?? "C1、C2"}；`),
+            paragraph(`测试终止要求：${content.test_requirements?.termination ?? "Z1、Z2"}；`),
+            paragraph(`优先级：所有需求项为${content.test_requirements?.priority ?? "低优先级"}。`))
     };
     (data.children || []).forEach(visit);
     return blocks
@@ -669,7 +716,13 @@ async function attachRawOpenQuestions(dataDir: string, number: string, data: Jso
 function traceability(data: Json, artifact: string, lookup: ReturnType<typeof maps>): Phase2Block[] {
     const root = lookup.root(artifact), rows = data.rows || [],
         requirementCount = data.summary?.requirement_count ?? [...new Set(rows.flatMap((item: Json) => item.test_requirement_ids || []))].length;
-    return [heading("6 测试需求覆盖性说明", 1, root?.id, refs(data), root?.businessId), paragraph(`经过上述的测试需求分析过程，共总结出测试点 ${requirementCount} 项。`), paragraph("本测试需求总结的测试点覆盖了需求规格说明书的内容，具体的对应关系如下表。"), table("表6-1  测试需求覆盖表", ["文档名称", "章节号", "标题名称", "测试需求标识"], rows.map((row: Json) => [row.document_name, row.section_number || row.section_no || row.source_section_no, row.section_title, row.test_requirement_ids?.length ? compressRequirementIds(row.test_requirement_ids).join("\n") : "非测试需求项"]))]
+    const coverageTable = table("表6-1  测试需求覆盖表", ["文档名称", "章节号", "标题名称", "测试需求标识"],
+        rows.map((row: Json) => [row.document_name === "主SRS" ? "需求规格说明" : row.document_name, row.section_number || row.section_no || row.source_section_no,
+            row.section_title, row.test_requirement_ids?.length ? compressRequirementIds(row.test_requirement_ids).join("\n") : "非测试需求项"]));
+    coverageTable.coverageRows = rows.map((row: Json) => ({sourceRef: text(row.source_ref), targetIds: list(row.test_requirement_ids)}));
+    return [heading("6 测试需求覆盖性说明", 1, root?.id, refs(data), root?.businessId),
+        paragraph(`经过上述的测试需求分析过程，共总结出测试点 ${requirementCount} 项。`),
+        paragraph("本测试需求总结的测试点覆盖了需求规格说明书的内容，具体的对应关系如下表。"), coverageTable]
 }
 
 export async function buildPhase2DocumentFromDataDir(dataDir: string, requirements: any[]) {

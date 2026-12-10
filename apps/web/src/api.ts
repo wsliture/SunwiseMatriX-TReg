@@ -189,6 +189,7 @@ export type Phase2Block = {
     rows?: string[][];
     cells?: { text: string; colSpan?: number; rowSpan?: number }[][];
     rowAnchorIds?: (string | undefined)[];
+    coverageRows?: {sourceRef: string; targetIds: string[]}[];
     parts?: Phase2TextPart[];
     itemBindings?: (Phase2EditBinding | undefined)[];
     cellBindings?: (Phase2EditBinding | undefined)[][];
@@ -278,7 +279,9 @@ export type Phase2EditRun = {id: string; status: string; progress: number; curre
     savedAt?: string; savedRevision?: string; publishedAt?: string; publicationStatus?: "QUEUED" | "BUILDING" | "PUBLISHED" | "FAILED";
     warnings?: string[]; skippedCount?: number; draftStatus?: "NONE" | "SAVED" | "PUBLISH_FAILED";
     stageTimings?: Record<string, {startedAt: string; finishedAt: string; durationMs: number}>; startedAt?: string; finishedAt?: string};
-export type Phase2InlineDescriptor = {revision: string; artifact_revisions?: Record<string, string>; available_source_refs: SourceRefOption[]; available_tables: SourceTableOption[]; warnings?: string[]; skipped_count?: number};
+export type Phase2InlineDescriptor = {
+    upload_available?: boolean;
+    active_edit_run_id?: string;revision: string; artifact_revisions?: Record<string, string>; available_source_refs: SourceRefOption[]; available_tables: SourceTableOption[]; warnings?: string[]; skipped_count?: number};
 export type RequirementRevision = {id: string; sequence: number; versionLabel: string;
     versionName?: string;
     kind: "GENERATED_BASELINE" | "MIGRATED_BASELINE" | "PUBLISHED"; parentRevisionId?: string; baselineRevisionId?: string;

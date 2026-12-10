@@ -44,6 +44,7 @@ const reportByArtifact: Record<string, string> = {
 };
 
 export function requestedArtifacts(request: any) {
+    if (request.upload_id) return Object.keys(reportByArtifact);
     const encoded = [...(request.changes || []).map((item: any) => item.edit_key),
         ...(request.table_operations || []).map((item: any) => item.container_key),
         ...(request.requirement_operations || []).map((item: any) => item.container_key),
@@ -60,7 +61,7 @@ export async function backupPhase2Edit(workspace: string, runId: string, request
     const root = path.join(workspace, ".matrix", "history", "rollback", runId);
     await rm(root, {recursive: true, force: true});
     await mkdir(root, {recursive: true});
-    const files = new Set<string>([".matrix/data/phase2-test-traceability.json",
+    const files = new Set<string>([".matrix/data/phase2-test-traceability.json", ".matrix/data/phase2-test-traceability-gaps.json",
         ".matrix/reports/phase2-test-traceability.docx", ".matrix/reports/phase2-test-requirements.docx",
         ".matrix/data/phase2-editor-state.json"]);
     for (const artifact of requestedArtifacts(request)) {
@@ -137,7 +138,8 @@ export function startPhase2EditWorker(connection: Redis, db: Pool) {
                 return {ok: true, discarded: true}
             }
             await db.query(`update "Phase2EditRun" set warnings='[]'::jsonb,"skippedCount"=0 where id=$1`, [runId]);
-            const batch = row.operation === "batch";
+            const upload = row.operation === "upload";
+            const batch = upload || row.operation === "batch";
             generationMode = request.generation_mode === true;
             let applied: any;
             if (rebuildOnly) {
@@ -154,11 +156,13 @@ export function startPhase2EditWorker(connection: Redis, db: Pool) {
                 const mutation = await call<{files?: string[]}>("/v1/phase2/editor/mutation-files", request);
                 backupPath = await timed("backup", () => backupPhase2Edit(row.workspacePath, runId, request, mutation.files || []));
                 await db.query(`update "Phase2EditRun" set "backupPath"=$1,"currentStage"='apply',progress=10 where id=$2`, [backupPath, runId]);
-                applied = await timed("apply", () => call<any>(batch ? "/v1/phase2/editor/apply-batch" : "/v1/phase2/editor/apply", request));
+                applied = await timed("apply", () => call<any>(upload ? "/v1/phase2/editor/apply-upload" : batch ? "/v1/phase2/editor/apply-batch" : "/v1/phase2/editor/apply", request));
                 await db.query(`update "Phase2EditRun" set "savedAt"=now(),"savedRevision"=$1,"applyResult"=$2,"currentStage"='saved',"draftStatus"='SAVED',progress=15 where id=$3`,
                     [applied.revision || null, JSON.stringify(applied), runId]);
                 editSaved = true
             }
+            if (Array.isArray(applied.warnings)) warnings.push(...applied.warnings.map(String));
+            skippedCount += Number(applied.skipped_count || 0);
             const artifacts: string[] = batch ? applied.artifacts : [String(applied.artifact || request.artifact)];
             let modes = [...new Set(artifacts.flatMap(artifact => modeByArtifact[artifact] || []))];
             if (!modes.length) throw new Error(`不支持重建工件 ${artifacts.join(", ")}`);
@@ -173,7 +177,7 @@ export function startPhase2EditWorker(connection: Redis, db: Pool) {
             const all = generationMode ? modes : [...modes, "generate_phase2_traceability", "finalize_phase2_document"];
             for (let i = 0; i < all.length; i++) {
                 await db.query(`update "Phase2EditRun" set "currentStage"=$1,progress=$2 where id=$3`, [all[i], 15 + Math.floor(i / all.length * 70), runId]);
-                const result: any = await timed(all[i], () => call("/v1/phase2/workflow/execute", {directory: row.workspacePath, mode: all[i], editor_fast_path: true}));
+                const result: any = await timed(all[i], () => call("/v1/phase2/workflow/execute", {directory: row.workspacePath, mode: all[i], editor_fast_path: true, publish_upload: upload}));
                 if (Array.isArray(result?.warnings)) warnings.push(...result.warnings.map(String));
                 skippedCount += Number(result?.skipped_count || 0);
                 await db.query(`update "Phase2EditRun" set warnings=$1,"skippedCount"=$2 where id=$3`, [JSON.stringify([...new Set(warnings)]), skippedCount, runId])
@@ -230,6 +234,10 @@ export function startPhase2EditWorker(connection: Redis, db: Pool) {
             }
             throw error
         } finally {
+            if (row.operation === "upload" && /^[a-f0-9-]{36}$/i.test(runId)) {
+                await rm(path.join(row.workspacePath, ".matrix", "history", "uploads", `${runId}.docx`), {force: true})
+                    .catch(error => console.warn("无法清理需求上传暂存文件", error));
+            }
             await connection.eval(`if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end`, 1, projectLock, token)
         }
     }, {connection, concurrency: +(process.env.PHASE2_EDIT_CONCURRENCY || 1)})

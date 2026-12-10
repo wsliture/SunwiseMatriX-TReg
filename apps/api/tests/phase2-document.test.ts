@@ -13,6 +13,14 @@ import {
 } from "../src/phase2-document.js";
 
 describe("formatFunctionalFlowItems", () => {
+    it("deduplicates imported list labels while preserving technical prefixes", () => {
+        expect(formatFunctionalFlowItems(["a. a. 母线电压；", "b．蓄电池组电压。"])).toEqual([
+            "a. 母线电压；", "b. 蓄电池组电压。"
+        ]);
+        expect(formatFunctionalFlowItems(["a. 无。"])).toEqual(["无。"]);
+        expect(formatFunctionalFlowItems(["a.b 寄存器"])).toEqual(["a.b 寄存器。"]);
+    });
+
     it("formats multiple flows with alphabetic labels and Chinese punctuation", () => {
         expect(formatFunctionalFlowItems(["速变遥测轮询控制序列", "缓变遥测轮询控制序列"])).toEqual([
             "a. 速变遥测轮询控制序列；",
@@ -98,7 +106,14 @@ describe("chapter 1 and chapter 2 presentation contracts", () => {
         await writeFile(path.join(dataDir, "chapter2-system-overview.json"), JSON.stringify({
             system_relationship: "下位机与上位机交换数据。",
             processor_type: "BM3803",
-            processor_frequency: "48MHz",
+            uploaded_docx: true,
+            processor_frequency: "48MHz b. 存储器地址空间",
+            software_name_and_id: "测试软件",
+            software_level: "B",
+            programming_language: "C51",
+            developer_unit_name: "测试实验室",
+            development_platform: "Keil Uvision2 IDE 2",
+            compilation_environment: "C51 V7.10、A51 V7.09、BL51 V5.03",
             memory_io_summary: "存储器地址空间见下表",
             memory_io_tables: [{
                 title: "P1端口定义",
@@ -125,6 +140,9 @@ describe("chapter 1 and chapter 2 presentation contracts", () => {
         const interrupt = chapter?.blocks.find(block => block.type === "table" && block.caption?.includes("中断使用说明"));
         expect(relationship?.text).toBe("下位机与上位机交换数据。");
         expect(processor?.text).toBe("a. CPU：BM3803，主频：48MHz");
+        const prose = chapter?.blocks.filter(block => block.type === "paragraph").map(block => block.text);
+        expect(prose).toContain("测试软件的软件级别为B，采用C51开发，研制单位为测试实验室。");
+        expect(prose).toContain("软件开发平台为Keil Uvision2 IDE 2，编译环境为C51 V7.10、A51 V7.09、BL51 V5.03。");
         expect(memorySummary?.text).toBe("b. 存储器地址空间见下表。具体见表2-1。");
         expect(memorySummary?.text).not.toContain("，具体见表2-1");
         expect(memorySummary?.text).not.toContain("表2-1至表2-1");

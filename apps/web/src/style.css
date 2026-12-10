@@ -3353,7 +3353,23 @@ a.header-brand:is(:link, :visited, :hover, :active) {
     border-collapse: separate;
     border-radius: 8px;
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--phase2-review-table-font-size);
+}
+
+.review-shell,
+.phase2-coverage-options {
+    --phase2-review-table-font-size: 12px;
+}
+
+.phase2-coverage-options {
+    font-size: var(--phase2-review-table-font-size);
+}
+
+.phase2-table .ant-btn.phase2-coverage-range {
+    height: auto;
+    padding: 0;
+    border: 0;
+    font: inherit;
 }
 
 .review-shell .phase2-table :is(th, td) {

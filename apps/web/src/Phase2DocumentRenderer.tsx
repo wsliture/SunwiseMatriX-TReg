@@ -1,5 +1,5 @@
 import {BrowseLink} from "./navigation";
-import {createElement, useCallback, useEffect, useRef, useState} from "react";
+import {type ReactNode, createElement, useCallback, useEffect, useRef, useState} from "react";
 import {Alert, Button, Input, Modal, Popconfirm, Select, Tag, Tooltip} from "antd";
 import {AuditOutlined, DeleteOutlined, EditOutlined, PlusOutlined, QuestionCircleOutlined} from "@ant-design/icons";
 import type {Phase2Block, Phase2Chapter, Phase2EditBinding, Phase2ReferenceOperation, Phase2RequirementOperation, Phase2TableOperation, Phase2TextPart, RequirementDiffAnnotation, SourceRefOption, SourceTableOption, TraceLink} from "./api";
@@ -15,6 +15,7 @@ type Props = {
     diffAnnotations?: RequirementDiffAnnotation[];
     selectedEntityUid?: string;
     reviewScores?: Record<string, number>;
+    renderCoverageCell?: (row: NonNullable<Phase2Block["coverageRows"]>[number], column: number, text: string) => ReactNode;
     onSource: (link: TraceLink) => void;
     sourceHref?: (link: TraceLink) => string;
     onEvaluate?: (targetId: string) => void;
@@ -235,7 +236,7 @@ function DiffText({annotation, businessId}: {annotation: RequirementDiffAnnotati
         {visible.map((segment, index) => <span key={index} className={segment.type === "DELETE" ? "diff-text-delete" : segment.type === "INSERT" ? "diff-text-insert" : undefined}>{segment.text}</span>)}</>
 }
 
-function Block({block, links, activeId, mode = "review", annotation, diffAnnotationsByNode, selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, availableTables, availableSourceRefs, chapterWarning, headingFooter, workbench}: {
+function Block({block, links, activeId, mode = "review", annotation, diffAnnotationsByNode, selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, availableTables, availableSourceRefs, chapterWarning, headingFooter, workbench, renderCoverageCell}: {
     block: Phase2Block;
     links: TraceLink[];
     activeId?: string;
@@ -258,6 +259,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
     availableSourceRefs?: SourceRefOption[];
     chapterWarning?: ChapterWarningPresentation;
     headingFooter?: boolean;
+    renderCoverageCell?: Props["renderCoverageCell"];
     workbench?: boolean;
 }) {
     const [requirementModalOpen, setRequirementModalOpen] = useState(false);
@@ -576,7 +578,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
                         while (values.length < (block.rows?.length || 0)) values.push("");
                         values[rowIndex] = value;
                         onTableOperation?.({...addedColumn, initial_value: {...draft, values}})
-                    }}/> : block.cellBindings?.[rowIndex]?.[index] ? <EditablePart part={{text: cell, editable: true, binding: block.cellBindings[rowIndex][index]!}} editing={editing && !requirementPendingDelete && !columnPendingDelete} drafts={drafts} onDraft={onDraft} tableCell annotation={annotation}/> : cell}{index === 1 && rowId ?
+                    }}/> : block.cellBindings?.[rowIndex]?.[index] ? <EditablePart part={{text: cell, editable: true, binding: block.cellBindings[rowIndex][index]!}} editing={editing && !requirementPendingDelete && !columnPendingDelete} drafts={drafts} onDraft={onDraft} tableCell annotation={annotation}/> : block.coverageRows?.[rowIndex] && renderCoverageCell ? renderCoverageCell(block.coverageRows[rowIndex], index, cell) : cell}{index === 1 && rowId ?
                         <TraceSourceLinks targetId={rowId} links={links} onSource={onSource} sourceHref={sourceHref} inline compact={workbench} editing={editing && !requirementPendingDelete} binding={block.rowSourceBindings?.[rowIndex]} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={rowAnnotation}/> : null}
                         {editing && !added && index === row.length - 1 && block.rowRequirementKeys?.[rowIndex] && block.requirementBinding && (
                             <Button className="phase2-table-row-delete" type="text" danger size="small" title={requirementPendingDelete ? "撤销删除" : "删除TR"} icon={<DeleteOutlined/>}
@@ -596,7 +598,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
     </div>
 }
 
-export function Phase2DocumentRenderer({chapters, links, activeId, mode = "review", diffAnnotations = [], selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, hideTitle, workbenchRequirementIds, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, interactionLocked, availableTables, availableSourceRefs}: Props) {
+export function Phase2DocumentRenderer({chapters, links, activeId, mode = "review", diffAnnotations = [], selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, hideTitle, workbenchRequirementIds, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, interactionLocked, availableTables, availableSourceRefs, renderCoverageCell}: Props) {
     const documentRef = useRef<HTMLElement>(null);
     useEffect(() => {
         if (interactionLocked && documentRef.current?.contains(document.activeElement)) (document.activeElement as HTMLElement)?.blur()
@@ -622,7 +624,7 @@ export function Phase2DocumentRenderer({chapters, links, activeId, mode = "revie
         {chapters.map(chapter => {
             const renderBlock = (block: Phase2Block, index: number, headingFooter = false) => <Block key={index} block={block} workbench={Boolean(workbenchRequirementIds)} headingFooter={headingFooter}
                                                          chapterWarning={chapterWarningForBlock(chapter, index)}
-                                                         links={links} activeId={activeId} mode={mode} annotation={annotationForBlock(block)} diffAnnotationsByNode={annotationsByNode} selectedEntityUid={selectedEntityUid} reviewScores={reviewScores}
+                                                         links={links} activeId={activeId} mode={mode} renderCoverageCell={renderCoverageCell} annotation={annotationForBlock(block)} diffAnnotationsByNode={annotationsByNode} selectedEntityUid={selectedEntityUid} reviewScores={reviewScores}
                                                          onSource={onSource} sourceHref={sourceHref} onEvaluate={onEvaluate} editing={editing} drafts={drafts} onDraft={onDraft} onEditSources={onEditSources} onEditTables={onEditTables} tableOperations={tableOperations} onTableOperation={onTableOperation}
                                                          requirementOperations={requirementOperations} onRequirementOperation={onRequirementOperation}
                                                          referenceOperations={referenceOperations} onReferenceOperation={onReferenceOperation}
