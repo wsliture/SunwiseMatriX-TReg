@@ -7,6 +7,11 @@ RESTART_FILE="$CONFIG_DIR/.restart-request"
 APPLIED_FILE="$CONFIG_DIR/.restart-applied"
 
 mkdir -p "$CONFIG_DIR"
+# OpenCode 1.18 waits for the config directory's npm install before loading
+# local plugins. Populate fresh config volumes from the image for offline use.
+if [ ! -e "$CONFIG_DIR/package.json" ] && [ ! -e "$CONFIG_DIR/package-lock.json" ]; then
+  cp -R /opt/opencode-config-deps/. "$CONFIG_DIR/" || exit 1
+fi
 if [ ! -s "$CONFIG_FILE" ]; then
   printf '{"$schema":"https://opencode.ai/config.json","model":"deepseek/deepseek-v4-flash","plugin":["file:///plugin/dist/index.js"]}\n' > "$CONFIG_FILE"
   chmod 600 "$CONFIG_FILE"

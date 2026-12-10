@@ -172,7 +172,7 @@ Invoke-Checked "docker" @(
 
 $RunnerCheckContainer = "requirements-manager-opencode-arm64-check-$PID"
 try {
-  $ContainerId = (& docker run -d --platform linux/arm64 --name $RunnerCheckContainer `
+  $ContainerId = (& docker run -d --platform linux/arm64 --network none --name $RunnerCheckContainer `
     -e OPENCODE_SERVER_USERNAME=opencode `
     -e OPENCODE_SERVER_PASSWORD=runner-check `
     -e PROJECTS_ROOT=/data/projects `
@@ -196,7 +196,8 @@ try {
     & docker logs $RunnerCheckContainer
     throw "ARM64 OpenCode或Phase 2 runner健康检查失败"
   }
-  Write-Host "ARM64 Node Phase 2 runner健康检查通过"
+  Invoke-Checked "docker" @("exec", $RunnerCheckContainer, "node", "/usr/local/bin/opencode-healthcheck.mjs", "--session")
+  Write-Host "ARM64 OpenCode离线会话、Matrix命令注册及Node Phase 2 runner检查通过"
 } finally {
   & docker rm -f $RunnerCheckContainer *> $null
 }
@@ -224,6 +225,29 @@ Copy-Item $CachedComposePath $ComposePath
 
 Write-Host "导出ARM64镜像归档，文件可能较大..."
 Invoke-Checked "docker" (@("image", "save", "-o", $ImagesArchive) + $AllImages)
+
+# Measure archived bytes, counting shared layers only once across all tags.
+$ImageManifest = (Invoke-Checked "tar" @("-xOf", $ImagesArchive, "manifest.json") | Out-String) | ConvertFrom-Json
+$ArchiveEntrySizes = @{}
+Invoke-Checked "tar" @("-tvf", $ImagesArchive) | ForEach-Object {
+  if ($_ -match '^\S+\s+(?:\d+\s+\S+\s+\S+|\S+/\S+)\s+(\d+)\s+.*\s(\S+)$') {
+    $ArchiveEntrySizes[$Matches[2]] = [long]$Matches[1]
+  }
+}
+$UniqueLayers = @{}
+foreach ($Image in $ImageManifest) {
+  $ImageLayerBytes = 0L
+  foreach ($Layer in $Image.Layers) {
+    if (-not $ArchiveEntrySizes.ContainsKey($Layer)) {
+      throw "无法读取镜像归档中的层大小：$Layer"
+    }
+    $UniqueLayers[$Layer] = $ArchiveEntrySizes[$Layer]
+    $ImageLayerBytes += $ArchiveEntrySizes[$Layer]
+  }
+  Write-Host ("{0}: {1:N1} MiB（含共享层）" -f ($Image.RepoTags -join ", "), ($ImageLayerBytes / 1MB))
+}
+$UniqueLayerBytes = [long](($UniqueLayers.Values | Measure-Object -Sum).Sum)
+$ImageArchiveBytes = (Get-Item $ImagesArchive).Length
 
 $IntegrityFiles = @(
   "requirements-manager-arm64-images.tar",
@@ -263,6 +287,8 @@ $Manifest = [ordered]@{
   composeVersion = $ComposeVersion
   externalPort = 8089
   images = $AllImages
+  imageArchiveBytes = $ImageArchiveBytes
+  uniqueImageLayerBytes = $UniqueLayerBytes
 }
 $Manifest | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $OutputPath "manifest.json") -Encoding utf8
 
@@ -270,6 +296,12 @@ if (Test-Path $BundleArchive) {
   Remove-Item $BundleArchive -Force
 }
 Invoke-Checked "tar" @("-czf", $BundleArchive, "-C", (Split-Path $OutputPath -Parent), (Split-Path $OutputPath -Leaf))
+
+$BundleBytes = (Get-Item $BundleArchive).Length
+Write-Host ("镜像归档 {0:N1} MiB，去重镜像层 {1:N1} MiB，完整离线包 {2:N1} MiB" -f ($ImageArchiveBytes / 1MB), ($UniqueLayerBytes / 1MB), ($BundleBytes / 1MB))
+if ($BundleBytes -gt 650MB) {
+  Write-Warning "完整离线包超过 650 MiB 目标，请检查镜像层体积后再发布。"
+}
 
 Write-Host "离线部署目录已生成：$OutputPath" -ForegroundColor Green
 Write-Host "可交付压缩包已生成：$BundleArchive" -ForegroundColor Green
