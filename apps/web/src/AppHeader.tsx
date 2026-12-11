@@ -8,6 +8,8 @@ import {api, type CurrentUser} from "./api";
 import {ProjectIdentity} from "./projectIdentity";
 import {SettingsModal, type SettingsTab} from "./SettingsModal";
 
+const userManualFilename = "SunwiseMatriX TReg用户使用手册.pdf";
+
 export function HeaderBrand({beforeLeave}: {beforeLeave?: () => boolean}) {
     const {pathname} = useLocation();
     return pathname === "/" ? <b className="header-brand">SunwiseMatriX TReg</b>
@@ -52,8 +54,8 @@ export function AppHeader({backTo, backLabel = "返回项目", actions, beforeLe
     return <><Layout.Header className="header"><HeaderBrand beforeLeave={beforeLeave}/>{backTo &&
         <Tooltip title={backTooltip} trigger={["hover", "focus"]}><span className="header-back"><BrowseButton icon={<ArrowLeftOutlined/>} to={backTo} beforeLeave={beforeLeave}>{backLabel}</BrowseButton></span></Tooltip>}{projectName && <Tooltip title={projectName} trigger={["hover", "focus"]}><span className="header-project" tabIndex={0}>当前项目：{projectName}</span></Tooltip>}<span className="grow"/>{actions}<Tooltip title="下载使用手册">
         <Button shape="circle" aria-label="下载使用手册" icon={<QuestionCircleOutlined/>}
-                href="/manuals/Matrix-Req-Manager用户使用手册.pdf"
-                download="SunwiseMatriX TReg用户使用手册.pdf"/>
+                href={`/manuals/${encodeURIComponent(userManualFilename)}`}
+                download={userManualFilename}/>
     </Tooltip>{user?.service ? <span>{user.username}</span> : <Dropdown placement="bottomRight" trigger={["click"]} menu={{
         items: [{key: "account", disabled: true, label: <div className="account-menu-summary">
             <b>{user?.username || "当前用户"}</b><span>{roleName}</span>
