@@ -2,7 +2,7 @@ import {useEffect} from "react";
 
 export function setProjectPageTitle(target: Pick<Document, "title">, projectName: string | undefined, page: string) {
     const previous = target.title;
-    target.title = projectName ? `${projectName} · ${page}` : `${page} · SunwiseMatriX TR`;
+    target.title = projectName ? `${projectName} · ${page}` : `${page} · SunwiseMatriX TReg`;
     return () => { target.title = previous };
 }
 

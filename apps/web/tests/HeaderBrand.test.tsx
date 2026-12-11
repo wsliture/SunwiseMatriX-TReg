@@ -5,7 +5,7 @@ import {HeaderBrand} from "../src/AppHeader";
 
 it.each(["/", "/?filter=active"])("keeps the project list brand inert: %s", path => {
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={[path]}><HeaderBrand/></MemoryRouter>);
-    expect(html).toContain('<b class="header-brand">SunwiseMatriX TR</b>');
+    expect(html).toContain('<b class="header-brand">SunwiseMatriX TReg</b>');
     expect(html).not.toContain("href=");
 });
 
