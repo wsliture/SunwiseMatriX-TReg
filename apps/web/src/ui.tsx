@@ -1645,8 +1645,6 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     </div>;
     const requirementToolbar = <div className="requirement-toolbar">
         <div className="requirement-toolbar-context"><strong>测试需求文档</strong>
-            <span className="workbench-pane-counts"><span>共 <b>{requirementItems.length}</b> 项需求</span>
-                <span>可追溯动态用例 <b>0</b> 条</span></span>
             {documentEditing && <Popover content={editTimeDetails} trigger={["hover", "click"]} placement="bottomRight">
                 <button type="button" className="edit-time-summary" aria-label="查看编辑用时详情">
                     <ClockCircleOutlined/><span>编辑用时</span><strong>{compactEditDuration(displayedMyEditDuration)}</strong>

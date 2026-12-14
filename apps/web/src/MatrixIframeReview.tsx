@@ -151,7 +151,6 @@ function EmptyMatrixReview({starting, error, onStart}: {starting: boolean; error
                     <Splitter.Panel defaultSize="51%" min={0}>
                         <EmptyPane kind="requirement" toolbar={<div className="requirement-toolbar">
                             <div className="requirement-toolbar-context"><strong>测试需求文档</strong>
-                                <span className="workbench-pane-counts"><span>共 <b>0</b> 项需求</span><span>可追溯动态用例 <b>0</b> 条</span></span>
                             </div>
                             <Space wrap className="requirement-toolbar-actions">
                                 <Input className="workbench-search" disabled prefix={<SearchOutlined/>} placeholder="搜索需求 ID 或正文"/>

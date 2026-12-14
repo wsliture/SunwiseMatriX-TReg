@@ -3129,32 +3129,6 @@ a.header-brand:is(:link, :visited, :hover, :active) {
     border-color: #c4d7fb;
 }
 
-.workbench-pane-counts {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: #526780;
-    font-size: 11px;
-    line-height: 1.35;
-}
-
-.workbench-pane-counts > span {
-    max-width: 63px;
-}
-
-.workbench-pane-counts > span + span {
-    padding-left: 6px;
-    border-left: 1px solid var(--matrix-border);
-}
-
-.workbench-pane-counts b {
-    color: var(--matrix-blue);
-}
-
-.workbench-pane-counts > span + span > b {
-    color: var(--matrix-green);
-}
-
 .source-toolbar-picker {
     display: flex;
     min-width: 0;
