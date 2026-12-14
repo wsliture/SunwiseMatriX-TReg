@@ -1,3 +1,5 @@
+import {readFile} from "node:fs/promises";
+import path from "node:path";
 import {MatrixProjectAccess} from "./matrix-project-access.js";
 import {Controller, Get, Injectable, NotFoundException, Param, Query} from "@nestjs/common";
 import {PrismaService} from "./prisma.js";
@@ -27,13 +29,30 @@ export class TraceabilityService {
             })
         ]);
         const phase2Document = await buildPhase2Document(project.workspacePath, requirements);
+        const traceFile = path.join(project.workspacePath, ".matrix/data/phase2-test-traceability.json");
+        const trace = await readFile(traceFile, "utf8").then(
+            (text): {rows: {source_ref: string; test_requirement_ids: string[]}[]} => JSON.parse(text),
+            (error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return {rows: []};
+                throw error;
+            }
+        );
+        const indexedIds = new Set(requirements.filter(node => node.nodeType === "requirement").map(node => node.businessId));
+        // Match the Matrix result callback: distinct original references covered by indexed requirements.
+        const sources = new Set<string>();
+        const covered = new Set<string>();
+        for (const row of trace.rows) {
+            sources.add(row.source_ref);
+            if (row.test_requirement_ids.some(id => indexedIds.has(id))) covered.add(row.source_ref);
+        }
+        const requirementCoverage = sources.size ? Math.round(10000 * covered.size / sources.size) / 100 : 0;
         const run = project.runs[0];
         const generation = run ? {
             runId: run.id, status: run.status, currentStage: run.currentStage,
             completedStages: run.completedStages, progress: run.progress
         } : null;
         return {project: {id: project.id, name: project.name, status: project.status, source: project.source}, documents, requirements, links,
-            phase2Document, generation}
+            phase2Document, generation, requirementCoverage}
     }
 
     async links(projectId: string, sourceNodeId: string, includeDescendants: boolean) {

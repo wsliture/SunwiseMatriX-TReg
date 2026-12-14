@@ -133,10 +133,10 @@ function EmptyMatrixReview({starting, error, onStart}: {starting: boolean; error
                     <span>测试需求 <b>0</b> 项 · 关联动态用例 <b className="workbench-green">0</b> 个</span>
                 </div>
                 <div className="workbench-summary-actions">
-                    <span className="workbench-coverage"><ClockCircleOutlined/> 双向追溯覆盖率： <b>0%</b></span>
+                    <span className="workbench-coverage"><ClockCircleOutlined/> 需求覆盖率： <b>0%</b></span>
                     <div className="workbench-view">
                         <Button icon={<LayoutOutlined/>} type="text" aria-pressed="true">双栏对照</Button>
-                        <Button icon={<ApartmentOutlined/>} type="text" disabled>追踪拓扑图</Button>
+                        <Button icon={<ApartmentOutlined/>} type="text" disabled title="生成测试需求后可查看追踪拓扑图">追踪拓扑图</Button>
                     </div>
                 </div>
             </div>

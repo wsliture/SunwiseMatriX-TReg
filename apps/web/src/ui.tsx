@@ -1,3 +1,4 @@
+import {TraceTopology} from "./TraceTopology";
 import { groupConsecutiveCoverageIds } from "./coverageIds";
 import {MatrixIframeReview} from "./MatrixIframeReview";
 import {useContext} from "react";
@@ -840,6 +841,8 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     const [reviewFilter, setReviewFilter] = useState<"all" | "reviewed" | "pending">("all");
     const [reviewSearch, setReviewSearch] = useState("");
     const [pendingAttention, setPendingAttention] = useState(false);
+    const [topologyOpen, setTopologyOpen] = useState(false);
+    const [topologyVisited, setTopologyVisited] = useState(false);
     const [documentEditing, setDocumentEditing] = useState(false);
     const [editorDrafts, setEditorDrafts] = useState<Record<string, unknown>>({});
     const [sourceEditBinding, setSourceEditBinding] = useState<Phase2EditBinding>();
@@ -1097,12 +1100,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         return requirements.filter(node => node.nodeType === "requirement" && renderedIds.has(node.id))
     }, [chapters, requirements]);
     const workbenchRequirementIds = useMemo(() => new Set(requirementItems.map(item => item.id)), [requirementItems]);
-    const coverage = useMemo(() => {
-        if (!requirementItems.length) return "—";
-        const coveredIds = new Set(data.data?.links.map(link => link.targetNodeId));
-        const covered = requirementItems.filter(node => coveredIds.has(node.id)).length;
-        return `${Math.round(covered * 100 / requirementItems.length)}%`
-    }, [requirementItems, data.data?.links]);
+    const coverage = data.data ? `${data.data.requirementCoverage}%` : "—";
     const selectedSourceText = sourceSectionText?.documentId === documentId ? sourceSectionText?.sections : undefined;
     const selectedDocument = data.data?.documents.find(item => item.id === documentId),
         generation = data.data?.generation,
@@ -1727,12 +1725,29 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                         <CheckCircleFilled/>修改已发布
                     </span>}
 
-                <span className="workbench-coverage"><ClockCircleOutlined/> 双向追溯覆盖率： <b className="workbench-green">{coverage}</b></span>
-                <div className="workbench-view"><Button icon={<LayoutOutlined/>} type="text" aria-pressed="true">双栏对照</Button>
-                    <Button icon={<ApartmentOutlined/>} type="text" disabled>追踪拓扑图</Button></div>
+                <span className="workbench-coverage"><ClockCircleOutlined/> 需求覆盖率： <b className="workbench-green">{coverage}</b></span>
+                <div className="workbench-view"><Button icon={<LayoutOutlined/>} type="text" aria-pressed={!topologyOpen} onClick={() => setTopologyOpen(false)}>双栏对照</Button>
+                    <Button icon={<ApartmentOutlined/>} type="text" aria-pressed={topologyOpen}
+                        disabled={documentEditing || interactionLocked}
+                        title={documentEditing ? "请先保存或退出编辑" : undefined}
+                        onClick={() => {setTopologyVisited(true); setTopologyOpen(true)}}>追踪拓扑图</Button></div>
             </div>
         </div>
-        <div className="review-splitter-reset review-main-reset" onDoubleClick={event => {
+        {topologyVisited && data.data && <div className="trace-container" hidden={!topologyOpen}>
+            <TraceTopology key={id} documents={data.data.documents} requirements={requirementItems} links={data.data.links}
+                onOpen={({documentId: docId, sourceNodeId, requirementId}) => {
+                    setTopologyOpen(false);
+                    if (mainSizes?.some(size => parseFloat(String(size)) === 0)) setMainSizes(defaultMainSizes);
+                    if (docId) {
+                        setDocumentId(docId);
+                        setSource(sourceNodeId);
+                        setSourceNavigationKey(value => value + 1);
+                    }
+                    if (requirementId) gotoRequirement(requirementId);
+                    navigate(currentReviewHref({documentId: docId ?? documentId, sourceNodeId, requirementId, chapter: undefined}));
+                }}/>
+        </div>}
+        <div className="review-splitter-reset review-main-reset" style={topologyOpen ? {display: "none"} : undefined} onDoubleClick={event => {
             if ((event.target as HTMLElement).closest(".review-splitter-reset") === event.currentTarget && (event.target as HTMLElement).closest(".ant-splitter-bar")) {
                 setMainSizes(defaultMainSizes);
                 localStorage.removeItem(splitStorageKey(splitName))

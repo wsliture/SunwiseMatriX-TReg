@@ -230,6 +230,7 @@ export type ReviewData = {
     requirements: RequirementNode[];
     links: TraceLink[];
     phase2Document: { chapters: Phase2Chapter[] };
+    requirementCoverage: number;
     generation?: {runId: string; status: string; currentStage?: string; completedStages?: string[]; progress: number} | null
 };
 export type ReviewScores = { correctness: number; coverage: number; testability: number };
