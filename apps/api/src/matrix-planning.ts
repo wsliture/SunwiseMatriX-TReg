@@ -1,7 +1,8 @@
-import {BadGatewayException, BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Headers, HttpCode, NotFoundException, Post, SetMetadata, ServiceUnavailableException} from "@nestjs/common";
+import {BadGatewayException, BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Headers, HttpCode, NotFoundException, Post, Query, Res, SetMetadata, ServiceUnavailableException} from "@nestjs/common";
+import type {FastifyReply} from "fastify";
 import {Prisma} from "@prisma/client";
 import {randomUUID} from "node:crypto";
-import {mkdir, rm, stat, writeFile} from "node:fs/promises";
+import {mkdir, open, realpath, rm, stat, writeFile} from "node:fs/promises";
 import path from "node:path";
 import {safeExtract} from "./archive.js";
 import {findProjectRoot, REQUIRED} from "./projects.js";
@@ -43,6 +44,61 @@ async function fingerprintPastUpload(archive: string, target: string) {
 @SetMetadata(MATRIX_ENDPOINT, true)
 export class MatrixPlanningController {
     constructor(private db: PrismaService, private runs: RunsService) {}
+
+    @Get("requirement-download")
+    async downloadRequirement(@Query() query: Record<string, unknown>, @Res() reply: FastifyReply) {
+        reply.header("Cache-Control", "no-store");
+        const fail = (code: number, message: string) =>
+            reply.code(code).send({success: false, code, message, result: null});
+        const valid = (value: unknown): value is string =>
+            typeof value === "string" && !!value.trim() && !value.includes("\0");
+        const {runId, projectId, sessionId} = query;
+        if (!valid(runId)) return fail(400, "缺少或无效的 runId");
+        if (!valid(projectId)) return fail(400, "缺少或无效的 projectId");
+        if (sessionId !== undefined && !valid(sessionId)) return fail(400, "无效的 sessionId");
+
+        const missing = () => fail(404, "未找到该 run 的需求文档");
+        try {
+            const mapping = await this.db.matrixPlanningRun.findUnique({
+                where: {toolId_runId: {toolId: "planning", runId}},
+                select: {externalProjectId: true, projectId: true, phase2RunId: true}
+            });
+            if (!mapping || mapping.externalProjectId !== projectId) return fail(404, "未找到该项目的 run");
+            const run = await this.db.phase2Run.findFirst({
+                where: {id: mapping.phase2RunId, projectId: mapping.projectId, status: "SUCCEEDED", project: {source: "MATRIX"}},
+                select: {project: {select: {workspacePath: true}}}
+            });
+            if (!run) return fail(404, "未找到成功完成的 run");
+
+            // 每次查询最新发布版本，避免读取编辑中的工作区文件。
+            const revision = await this.db.requirementRevision.findFirst({
+                where: {projectId: mapping.projectId, status: "PUBLISHED"},
+                orderBy: {sequence: "desc"},
+                select: {id: true, storagePath: true}
+            });
+            if (!revision) return missing();
+            const workspace = await realpath(run.project.workspacePath);
+            const file = await realpath(path.join(revision.storagePath, "reports", "phase2-test-requirements.docx"));
+            const expected = path.join(workspace, ".matrix", "history", "revisions", revision.id, "reports", "phase2-test-requirements.docx");
+            if (file !== expected) return missing();
+            const handle = await open(file, "r");
+            const info = await handle.stat().catch(async error => {
+                await handle.close();
+                throw error;
+            });
+            if (!info.isFile() || !info.size) {
+                await handle.close();
+                return missing();
+            }
+            return reply.type("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                .header("Content-Disposition", `attachment; filename="test-requirements.docx"; filename*=UTF-8''${encodeURIComponent("第三方测试需求.docx")}`)
+                .send(handle.createReadStream());
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return missing();
+            reply.log.error({err: error}, "下载测试需求文档失败");
+            return fail(500, "下载测试需求文档失败");
+        }
+    }
 
     @Get("health")
     @Header("Cache-Control", "no-store")
