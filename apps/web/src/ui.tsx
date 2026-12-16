@@ -2,6 +2,7 @@ import {CaseContext, indexCases, type CaseMapping} from "./DynamicCases";
 import {TraceTopology} from "./TraceTopology";
 import { groupConsecutiveCoverageIds } from "./coverageIds";
 import {MatrixIframeReview} from "./MatrixIframeReview";
+import {MatrixNavigation, type RequirementRequest} from "./matrixNavigation";
 import {useContext} from "react";
 import {ProjectIdentity} from "./projectIdentity";
 import {useProjectPageTitle} from "./projectPageTitle";
@@ -835,7 +836,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     const [requirementSearch, setRequirementSearch] = useState("");
     const [tracePopoverNodeId, setTracePopoverNodeId] = useState<string>();
     const [sourceNavigationKey, setSourceNavigationKey] = useState(0);
-    const [requirementNavigation, setRequirementNavigation] = useState<{targetId: string; key: number}>();
+    const request = useContext(MatrixNavigation)?.request;
+    const startedRequest = useRef<RequirementRequest>(undefined);
+    const [requirementNavigation, setRequirementNavigation] = useState<{targetId: string; key: number; request?: RequirementRequest}>();
     const requirementDocumentRef = useRef<HTMLElement>(null);
     const [reviewCenterOpen, setReviewCenterOpen] = useState(false);
     const [requirementsDownloadUnavailable, setRequirementsDownloadUnavailable] = useState(false);
@@ -1215,12 +1218,12 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         cancelDirectoryClose(sourceCloseTimer);
         cancelDirectoryClose(requirementCloseTimer)
     }, []);
-    const gotoRequirement = (targetId: string) => {
+    const gotoRequirement = (targetId: string, request?: RequirementRequest) => {
             setTracePopoverNodeId(undefined);
             setSourceDirectoryOpen(false);
             setRequirementDirectoryOpen(false);
             setRequirement(targetId);
-            setRequirementNavigation(current => ({targetId, key: (current?.key || 0) + 1}))
+            setRequirementNavigation(current => ({targetId, request, key: (current?.key || 0) + 1}))
         },
         gotoSource = (link: TraceLink) => {
             setRequirementDirectoryOpen(false);
@@ -1248,12 +1251,27 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             setEvalOpen(true);
             return true
         };
+    // A parent may clear the bootstrap target immediately after our acknowledgement.
+    // Keep tracking layout changes until late case tags settle, unless the user takes over.
+    const alignAfterCases = useRef<(() => void) | undefined>(undefined);
     useLayoutEffect(() => {
-        if (!requirementNavigation) return;
+        alignAfterCases.current?.();
+    }, [dynamic.data]);
+    const superseded = Boolean(request && requirementNavigation?.request && requirementNavigation.request !== request);
+    const navigationChapters = requirementNavigation?.request ? undefined : chapters;
+    useLayoutEffect(() => {
+        if (!requirementNavigation || superseded) return;
+        const pending = requirementNavigation.request;
         const pane = requirementDocumentRef.current;
         if (!pane) return;
         let firstFrame = 0, secondFrame = 0, stopTimer: ReturnType<typeof setTimeout> | undefined;
         let resizeObserver: ResizeObserver | undefined;
+        const listeners = new AbortController();
+        const stop = () => {
+            listeners.abort();
+            alignAfterCases.current = undefined;
+            resizeObserver?.disconnect();
+        };
         const target = () => {
             const element = pane.ownerDocument.getElementById(`requirement-${requirementNavigation.targetId}`);
             return element instanceof HTMLElement && pane.contains(element) ? element : undefined
@@ -1275,22 +1293,29 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         };
         firstFrame = requestAnimationFrame(() => {
             secondFrame = requestAnimationFrame(() => {
-                if (!scroll("smooth")) return;
+                if (!scroll(pending ? "instant" : "smooth")) return;
+                pending?.complete();
                 const documentRoot = pane.querySelector<HTMLElement>(".phase2-document");
                 if (documentRoot && typeof ResizeObserver !== "undefined") {
-                    resizeObserver = new ResizeObserver(() => scroll("auto"));
+                    resizeObserver = new ResizeObserver(() => scroll(pending ? "instant" : "auto"));
                     resizeObserver.observe(documentRoot)
                 }
-                stopTimer = setTimeout(() => resizeObserver?.disconnect(), 800)
+                if (pending) {
+                    alignAfterCases.current = () => scroll("instant");
+                    for (const event of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+                        pane.addEventListener(event, stop, {signal: listeners.signal, passive: true});
+                    }
+                }
+                stopTimer = setTimeout(stop, pending ? 11000 : 800)
             })
         });
         return () => {
             cancelAnimationFrame(firstFrame);
             cancelAnimationFrame(secondFrame);
             if (stopTimer) clearTimeout(stopTimer);
-            resizeObserver?.disconnect()
+            stop();
         }
-    }, [requirementNavigation, chapters]);
+    }, [requirementNavigation, navigationChapters, superseded]);
     useEffect(() => {
         if (!data.data) return;
         const documents = data.data.documents;
@@ -1313,6 +1338,20 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             if (resolved.invalidSource) message.warning("链接指向的源文档或章节已不存在");
         }
     }, [id, searchParams, locationParams, data.data, requirements, visibleIds]);
+    useEffect(() => {
+        if (!request || startedRequest.current === request || !data.isSuccess || data.isFetching) return;
+        startedRequest.current = request;
+        setTopologyOpen(false);
+        if (mainSizes?.some(size => parseFloat(String(size)) === 0)) setMainSizes(defaultMainSizes);
+        const node = requirementItems.find(item => item.businessId === request.itemId);
+        if (node) {
+            gotoRequirement(node.id, request);
+        } else {
+            setRequirementNavigation(undefined);
+            reviewMessage.warning("未在本轮测试策划中找到该需求");
+            request.complete();
+        }
+    }, [request, data.isSuccess, data.isFetching, requirementItems]);
     const coverageSources = useMemo(() => new Map((data.data?.documents || [])
         .flatMap(document => document.nodes.map(node => [node.sourceRef, node] as const))), [data.data?.documents]);
     const coverageTargets = useMemo(() => {

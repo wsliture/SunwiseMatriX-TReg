@@ -4,27 +4,20 @@ import {Alert, Button, Input, Layout, Result, Space, Spin, Splitter} from "antd"
 import {useLayoutEffect, useRef, useState, type ReactNode} from "react";
 import {api, type CurrentUser} from "./api";
 import {ProjectIdentity} from "./projectIdentity";
+import {type Bootstrap, createNavigation, MatrixNavigation, readBootstrap} from "./matrixNavigation";
 
-type Bootstrap = {type: "matrix:planning:bootstrap"; projectId: string; runId: string | null; token: string};
 type ResolvedRun = {projectId: string; runId: string; identity: CurrentUser};
-
-function readBootstrap(data: unknown): Bootstrap | undefined {
-    if (!data || typeof data !== "object") return;
-    const message = data as Partial<Bootstrap>;
-    if (message.type === "matrix:planning:bootstrap" &&
-        typeof message.projectId === "string" && message.projectId.trim() &&
-        (message.runId === null || typeof message.runId === "string" && message.runId.trim()) &&
-        typeof message.token === "string" && message.token.trim()) return message as Bootstrap;
-}
 
 export function MatrixIframeReview({renderReview}: {renderReview: (projectId: string, runId: string) => ReactNode}) {
     const [bootstrap, setBootstrap] = useState<Bootstrap>();
+    const [navigation, setNavigation] = useState<ReturnType<typeof createNavigation>>();
     const [resolved, setResolved] = useState<ResolvedRun>();
     const [loadError, setLoadError] = useState("");
     const [startError, setStartError] = useState("");
     const [starting, setStarting] = useState(false);
     const origin = useRef<string>(undefined);
     const active = useRef<Bootstrap>(undefined);
+    const navigationVersion = useRef(0);
     const startRequest = useRef<AbortController>(undefined);
     const startAccepted = useRef(false);
 
@@ -41,7 +34,16 @@ export function MatrixIframeReview({renderReview}: {renderReview: (projectId: st
             if (event.origin !== origin.current) return;
             const previous = active.current;
             active.current = message;
-            if (previous?.projectId === message.projectId && previous.runId === message.runId) return;
+            const sameRun = previous?.projectId === message.projectId && previous.runId === message.runId;
+            if (sameRun && previous.openRequirementId === message.openRequirementId) return;
+            const version = ++navigationVersion.current;
+            const parentOrigin = origin.current;
+            setNavigation(createNavigation(message, payload => {
+                if (version === navigationVersion.current && origin.current === parentOrigin) {
+                    window.parent.postMessage(payload, parentOrigin);
+                }
+            }));
+            if (sameRun) return;
             resolving?.abort();
             startRequest.current?.abort();
             startRequest.current = undefined;
@@ -120,7 +122,9 @@ export function MatrixIframeReview({renderReview}: {renderReview: (projectId: st
     if (loadError) return <Result status="error" title="无法加载测试需求工作台" subTitle={loadError}/>;
     if (bootstrap?.runId === null) return <EmptyMatrixReview starting={starting} error={startError} onStart={start}/>;
     if (resolved) return <ProjectIdentity.Provider value={resolved.identity}>
-        {renderReview(resolved.projectId, resolved.runId)}
+        <MatrixNavigation.Provider value={navigation}>
+            {renderReview(resolved.projectId, resolved.runId)}
+        </MatrixNavigation.Provider>
     </ProjectIdentity.Provider>;
     return <Spin fullscreen tip={bootstrap ? "正在加载指定运行" : "正在等待 Matrix 初始化"}/>;
 }

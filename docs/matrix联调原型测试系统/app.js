@@ -6,6 +6,9 @@ const session = document.querySelector('#session');
 const log = document.querySelector('#log');
 const refresh = document.querySelector('#refresh');
 const reload = document.querySelector('#reload');
+const requirement = document.querySelector('#requirement');
+const locate = document.querySelector('#locate');
+let pendingId;
 const emptyScenario = {projectId: 'matrix-iframe-demo-project', runId: null};
 
 let config;
@@ -36,13 +39,34 @@ function record(direction, origin, data) {
   const meta = document.createElement('strong');
   meta.textContent = `${new Date().toLocaleTimeString()} · ${direction} · ${origin}`;
   const payload = document.createElement('pre');
-  payload.textContent = JSON.stringify(data, null, 2);
+  payload.textContent = JSON.stringify(data, (key, value) => key === 'token' ? '***' : value, 2);
   entry.append(meta, payload);
   log.prepend(entry);
   if (log.children.length > 100) log.lastElementChild.remove();
 }
 
+function bootstrap(target) {
+  clearInterval(retry);
+  pendingId = active.runId && target ? target : undefined;
+  const message = {
+    type: 'matrix:planning:bootstrap', projectId: active.projectId,
+    runId: active.runId, token: config.token,
+  };
+  if (pendingId) message.openRequirementId = pendingId;
+  const send = () => frame.contentWindow?.postMessage(message, config.url.origin);
+  send();
+  record('父 → iframe', config.url.origin, message);
+  let remaining = 10;
+  retry = setInterval(() => {
+    send();
+    if (--remaining === 0) clearInterval(retry);
+  }, 500);
+}
+
 function loadFrame(scenario) {
+  const target = requirement.value.trim();
+  locate.disabled = true;
+  pendingId = undefined;
   clearInterval(retry);
   active = scenario;
   session.hidden = true;
@@ -53,19 +77,8 @@ function loadFrame(scenario) {
   nextFrame.addEventListener('load', () => {
     if (nextFrame !== frame) return;
     clearInterval(retry);
-    const message = {
-      type: 'matrix:planning:bootstrap', projectId: scenario.projectId,
-      runId: scenario.runId, token: config.token,
-    };
-    const send = () => nextFrame.contentWindow?.postMessage(message, config.url.origin);
-    send();
-    record('父 → iframe', config.url.origin, message);
-    // Retry the same bootstrap while the child app initializes.
-    let remaining = 10;
-    retry = setInterval(() => {
-      send();
-      if (--remaining === 0) clearInterval(retry);
-    }, 500);
+    locate.disabled = !scenario.runId;
+    bootstrap(target);
   });
   frame = nextFrame;
   preview.replaceChildren(frame);
@@ -74,7 +87,29 @@ function loadFrame(scenario) {
 window.addEventListener('message', event => {
   if (!frame || event.source !== frame.contentWindow || event.origin !== config.url.origin) return;
   const data = event.data;
-  if (data?.type !== 'matrix:planning:open-session' || data.projectId !== active.projectId ||
+  if (data?.projectId !== active.projectId) return;
+  if (data.type === 'matrix:planning:open-case') {
+    if (!active.runId || data.planningRunId !== active.runId ||
+        typeof data.caseId !== 'string' || !data.caseId.trim() || data.caseId.length > 200) return;
+    record('iframe → 父', event.origin, data);
+    session.textContent = '收到用例跳转请求 · 项目 ' + data.projectId + ' · 策划轮次 ' + data.planningRunId + ' · 目标用例 ' + data.caseId;
+    session.hidden = false;
+    return;
+  }
+  if (data.type === 'matrix:planning:item-opened') {
+    if (!pendingId || data.itemId !== pendingId) return;
+    clearInterval(retry);
+    record('iframe → 父', event.origin, data);
+    session.textContent = '已处理定位请求 · ' + data.itemId + '（结果以工作台为准）';
+    session.hidden = false;
+    pendingId = undefined;
+    // 清除子页面的去重标记，便于再次定位同一编号。
+    const reset = {type: 'matrix:planning:bootstrap', projectId: active.projectId, runId: active.runId, token: config.token};
+    frame.contentWindow.postMessage(reset, config.url.origin);
+    record('父 → iframe', config.url.origin, reset);
+    return;
+  }
+  if (data.type !== 'matrix:planning:open-session' ||
       typeof data.sessionId !== 'string' || !data.sessionId.trim()) return;
   clearInterval(retry);
   record('iframe → 父', event.origin, data);
@@ -126,6 +161,13 @@ try {
   refresh.addEventListener('click', refreshRuns);
   reload.addEventListener('click', () => loadFrame(active));
   document.querySelector('#clear').addEventListener('click', () => log.replaceChildren());
+  locate.addEventListener('click', () => {
+    session.hidden = true;
+    bootstrap(requirement.value.trim());
+  });
+  requirement.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) locate.click();
+  });
   reload.disabled = false;
   loadFrame(emptyScenario);
   void refreshRuns();

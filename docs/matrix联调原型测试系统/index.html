@@ -13,8 +13,11 @@
     <div class="controls">
       <label for="runs">测试场景</label>
       <select id="runs"><option value="">未运行（空态）</option></select>
+      <label for="requirement">目标需求编号</label>
+      <input id="requirement" maxlength="200" placeholder="TR-JK-001（可选）">
       <button id="refresh">刷新运行列表</button>
       <button id="reload" disabled>重新加载 iframe</button>
+      <button id="locate" disabled>定位需求</button>
     </div>
     <p id="status" role="status"></p>
   </header>

@@ -3980,10 +3980,10 @@ a.header-brand:is(:link, :visited, :hover, :active) {
 .tc-fail { color: #be123c; background: #fff1f2; border-color: #fecdd3; }
 .tc-pending { color: #334155; background: #f1f5f9; border-color: #e2e8f0; }
 .tc-blocked { color: #b45309; background: #fffbeb; border-color: #fde68a; }
-.trace-source-links .tc-chip:hover { background: #334155; border-color: transparent; color: white; }
-.trace-source-links .tc-pass:hover { background: #059669; }
-.trace-source-links .tc-fail:hover { background: #e11d48; }
-.trace-source-links .tc-blocked:hover { background: #d97706; }
+.trace-source-links button.tc-chip:hover { background: #334155; border-color: transparent; color: white; }
+.trace-source-links button.tc-pass:hover { background: #059669; }
+.trace-source-links button.tc-fail:hover { background: #e11d48; }
+.trace-source-links button.tc-blocked:hover { background: #d97706; }
 .trace-card.trace-testcase { border-color: #a7f3d0; background: white; }
 .trace-card.trace-testcase.is-lit { border-color: #10b981; box-shadow: 0 0 0 2px #10b981; }
 .trace-testcase .trace-body { padding: 6px 12px; gap: 4px; }
@@ -3996,3 +3996,6 @@ a.header-brand:is(:link, :visited, :hover, :active) {
     max-width: 60%;
 }
 .trace-testcase .tc-chip { font-family: inherit; font-size: 10px; font-weight: 500; flex-shrink: 0; white-space: nowrap; }
+
+button.tc-chip { cursor: pointer; }
+button.tc-chip:focus-visible, .trace-testcase button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }

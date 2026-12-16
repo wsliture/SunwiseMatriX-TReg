@@ -1,4 +1,5 @@
-import {createContext} from "react";
+import {MatrixNavigation, validItemId} from "./matrixNavigation";
+import {createContext, useContext} from "react";
 import {CheckCircleOutlined, CloseCircleOutlined, ClockCircleOutlined, WarningOutlined, ExperimentOutlined} from "@ant-design/icons";
 
 const styles = {
@@ -36,9 +37,15 @@ export const caseTitle = (item: DynamicCase) => [item.caseId, item.caseName, ite
 
 export function CaseBadge({item, statusOnly = false}: {item: DynamicCase; statusOnly?: boolean}) {
     const [color, Icon] = styles[item.status];
-    return <span className={"tc-chip tc-" + color} title={caseTitle(item)}>
-        <Icon/>{statusOnly ? item.status : item.caseId}
-    </span>;
+    const navigation = useContext(MatrixNavigation);
+    const props = {className: "tc-chip tc-" + color, title: caseTitle(item)};
+    const content = <><Icon/>{statusOnly ? item.status : item.caseId}</>;
+    return navigation && !statusOnly && validItemId(item.caseId)
+        ? <button type="button" {...props} onClick={event => {
+            event.stopPropagation();
+            navigation.openCase(item.caseId);
+        }}>{content}</button>
+        : <span {...props}>{content}</span>;
 }
 
 export function CaseLinks({items}: {items: DynamicCase[]}) {

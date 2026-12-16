@@ -1,5 +1,6 @@
 import {CaseBadge, caseTitle, type DynamicCase, type indexCases} from "./DynamicCases";
-import {useMemo, useState} from "react";
+import {MatrixNavigation, validItemId} from "./matrixNavigation";
+import {useContext, useMemo, useState} from "react";
 import {ApartmentOutlined, BookOutlined, ExperimentOutlined, FileTextOutlined, FullscreenExitOutlined,
     FullscreenOutlined, MinusOutlined, PlusOutlined, ReloadOutlined, UnorderedListOutlined,
     ZoomInOutlined, ZoomOutOutlined} from "@ant-design/icons";
@@ -98,6 +99,7 @@ export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded
 }
 
 export function TraceTopology({documents, requirements, links, cases = emptyCases, onOpen}: GraphInput & {cases?: ReturnType<typeof indexCases>; onOpen: (target: Location) => void}) {
+    const navigation = useContext(MatrixNavigation);
     const graph = useMemo(() => buildTopology({documents, requirements, links}), [documents, requirements, links]);
     const [overrides, setOverrides] = useState<Map<string, boolean>>(new Map());
     const [zoom, setZoom] = useState(100);
@@ -174,16 +176,22 @@ export function TraceTopology({documents, requirements, links, cases = emptyCase
                     </svg>
                     {layout.boxes.map(box => {
                         const col = columns[box.tier];
+                        const test = box.test;
+                        const testBody = test && <>
+                            <span><em>{box.badge}</em><CaseBadge item={test} statusOnly/></span>
+                            <strong>{box.title}</strong>
+                        </>;
                         const open = expanded.has(box.key);
                         const active = highlight.has(box.key);
                         return <div key={box.key} className={"trace-card trace-" + box.tier + (active ? " is-lit" : "")}
                             style={{left: col.x, top: box.y - col.height / 2, width: col.width, height: col.height,
                                 opacity: hover && !active ? .3 : 1}}
                             onMouseEnter={() => setHover(box.key)} onMouseLeave={() => setHover(undefined)}>
-                            {box.test ? <div className="trace-body" title={caseTitle(box.test)}>
-                                <span><em>{box.badge}</em><CaseBadge item={box.test} statusOnly/></span>
-                                <strong>{box.title}</strong>
-                            </div> : <button className="trace-body" title={box.title} onClick={() => {setHover(undefined); onOpen(box.location)}}>
+                            {test ? (navigation && validItemId(test.caseId)
+                                ? <button type="button" className="trace-body" title={caseTitle(test)}
+                                    onClick={() => navigation.openCase(test.caseId)}>{testBody}</button>
+                                : <div className="trace-body" title={caseTitle(test)}>{testBody}</div>)
+                                : <button className="trace-body" title={box.title} onClick={() => {setHover(undefined); onOpen(box.location)}}>
                                 <span><em>{box.badge}</em>{box.count}</span><strong>{box.title}</strong>
                             </button>}
                             {box.expandable &&
