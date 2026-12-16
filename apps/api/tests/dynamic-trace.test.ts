@@ -25,7 +25,7 @@ it("posts the latest mapped Matrix identifiers and keeps the raw array", async (
         orderBy: [{createdAt: "desc"}, {id: "desc"}],
         where: {projectId: "local", project: {source: "MATRIX"}, id: {in: ["a", "b"]}}
     }));
-    expect(fetch).toHaveBeenCalledWith("http://matrix.intra:8080/tc/api/traceability", expect.objectContaining({
+    expect(fetch).toHaveBeenCalledWith("http://matrix.intra:8080/api/traceability", expect.objectContaining({
         method: "POST", redirect: "error", body: JSON.stringify({projectId: "131", planningRunId: "external-b"})
     }));
 });

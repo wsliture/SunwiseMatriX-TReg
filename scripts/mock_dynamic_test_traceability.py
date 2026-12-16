@@ -38,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        if self.path != "/tc/api/traceability":
+        if self.path != "/api/traceability":
             return self.reply(404, {"message": "路径不存在"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -72,7 +72,7 @@ if __name__ == "__main__":
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.rows = mappings(args.prefix)
         server.mode = args.mode
-        print(f"http://{args.host}:{args.port}/tc/api/traceability ({args.mode})", flush=True)
+        print(f"http://{args.host}:{args.port}/api/traceability ({args.mode})", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

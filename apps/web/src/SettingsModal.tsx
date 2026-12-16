@@ -30,7 +30,7 @@ function MatrixSettings() {
         <Form.Item name="callbackBase" label="Matrix 回调基地址" extra="用于投递进度和结果。留空会暂停回调。">
             <Input placeholder="http://192.168.4.20:8080/jeecg-boot" disabled={!query.isSuccess || save.isPending}/>
         </Form.Item>
-        <Form.Item name="dynamicTestBase" label="动态测试服务基地址" extra="自动追加 /tc/api/traceability。留空关闭动态用例追溯。">
+        <Form.Item name="dynamicTestBase" label="动态测试服务基地址" extra="自动追加 /api/traceability。留空关闭动态用例追溯。">
             <Input placeholder="http://matrix.intra:8080" disabled={!query.isSuccess || save.isPending}/>
         </Form.Item>
         {query.error && <Alert type="error" showIcon message={query.error.message}/>}

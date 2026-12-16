@@ -31,7 +31,7 @@ export async function dynamicTrace(db: PrismaService, projectId: string, runId?:
     if (!mapping) return [];
     const signal = AbortSignal.timeout(10000);
     try {
-        const response = await fetch(normalizeDynamicTestBase(setting.value) + "/tc/api/traceability", {
+        const response = await fetch(normalizeDynamicTestBase(setting.value) + "/api/traceability", {
             method: "POST", headers: {"Content-Type": "application/json"}, signal, redirect: "error",
             body: JSON.stringify({projectId: mapping.externalProjectId, planningRunId: mapping.runId})
         });
