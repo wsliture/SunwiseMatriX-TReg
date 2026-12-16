@@ -1,13 +1,18 @@
 import {readFile} from "node:fs/promises";
 import path from "node:path";
 import {MatrixProjectAccess} from "./matrix-project-access.js";
-import {Controller, Get, Injectable, NotFoundException, Param, Query} from "@nestjs/common";
+import {dynamicTrace} from "./dynamic-trace.js";
+import {Controller, Get, Header, Injectable, NotFoundException, Param, Query} from "@nestjs/common";
 import {PrismaService} from "./prisma.js";
 import {buildPhase2Document} from "./phase2-document.js";
 
 @Injectable()
 export class TraceabilityService {
     constructor(private db: PrismaService) {
+    }
+
+    dynamicCases(projectId: string, runId?: string) {
+        return dynamicTrace(this.db, projectId, runId);
     }
 
     async reviewData(projectId: string, runId?: string) {
@@ -85,6 +90,13 @@ export class TraceabilityService {
 @Controller("projects/:projectId")
 export class TraceabilityController {
     constructor(private traceability: TraceabilityService) {
+    }
+
+    @MatrixProjectAccess("projectId")
+    @Get("dynamic-test-traceability")
+    @Header("Cache-Control", "no-store")
+    dynamicCases(@Param("projectId") projectId: string, @Query("runId") runId?: string) {
+        return this.traceability.dynamicCases(projectId, runId);
     }
 
     @MatrixProjectAccess("projectId")

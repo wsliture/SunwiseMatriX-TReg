@@ -1,3 +1,4 @@
+import {CaseContext, indexCases, type CaseMapping} from "./DynamicCases";
 import {TraceTopology} from "./TraceTopology";
 import { groupConsecutiveCoverageIds } from "./coverageIds";
 import {MatrixIframeReview} from "./MatrixIframeReview";
@@ -1099,6 +1100,15 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             [block.anchorId, ...(block.rowAnchorIds || [])])));
         return requirements.filter(node => node.nodeType === "requirement" && renderedIds.has(node.id))
     }, [chapters, requirements]);
+    const dynamic = useQuery({
+        queryKey: ["dynamic-test-traceability", id, matrixRun?.runId ?? data.data?.generation?.runId, Boolean(matrixRun)],
+        queryFn: ({signal}) => api<CaseMapping>(pageHref(`/projects/${encodeURIComponent(id)}/dynamic-test-traceability`,
+            {runId: matrixRun?.runId}), {signal}),
+        enabled: isMatrix, retry: false, refetchOnWindowFocus: false, gcTime: 0
+    });
+    const cases = useMemo(() => indexCases(dynamic.isError ? [] : dynamic.data ?? [], requirementItems),
+        [dynamic.data, dynamic.isError, requirementItems]);
+    const unpublished = dynamic.error instanceof ApiError && dynamic.error.details?.error_code === "MATRIX_DESIGN_NOT_PUBLISHED";
     const workbenchRequirementIds = useMemo(() => new Set(requirementItems.map(item => item.id)), [requirementItems]);
     const coverage = data.data ? `${data.data.requirementCoverage}%` : "—";
     const selectedSourceText = sourceSectionText?.documentId === documentId ? sourceSectionText?.sections : undefined;
@@ -1420,7 +1430,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     </aside>;
     const requirementDocument = <main ref={requirementDocumentRef} className="document requirement-pane review-document-pane"
         onChangeCapture={documentEditing ? recordEditActivity : undefined}
-        onBlurCapture={documentEditing ? stopEditActivity : undefined}><Phase2DocumentRenderer
+        onBlurCapture={documentEditing ? stopEditActivity : undefined}><CaseContext.Provider value={cases.byNode}><Phase2DocumentRenderer
         chapters={chapters} links={data.data?.links || []} hideTitle={embedded} workbenchRequirementIds={workbenchRequirementIds}
         activeId={selectedRequirement?.id} sourceHref={link => sourceHref(link.sourceNode.document?.id, link.sourceNodeId)} onSource={gotoSource} onEvaluate={isMatrix ? undefined : openEvaluation} evaluationDisabled={generationActive}
         renderCoverageCell={(row, column, value) => {
@@ -1509,7 +1519,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 return [...current.filter(item => !(item.operation === "update_reference" && sameKey(item))), operation]
             }
             return [...current, operation]
-        }) }} onEditActivityEnd={stopEditActivity} readOnly={interactionLocked} interactionLocked={interactionLocked}/>
+        }) }} onEditActivityEnd={stopEditActivity} readOnly={interactionLocked} interactionLocked={interactionLocked}/></CaseContext.Provider>
         {!chapters.length && !generationActive && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无测试需求文档"/>}
         {generationTail}</main>;
     const persist = (name: string, setter: (sizes: SplitSizes) => void, threshold: number, bothSides: boolean) => (sizes: number[]) => {
@@ -1716,7 +1726,11 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                     "已完成章节可以查看和编辑，评审、下载与变更分析将在生成完成后开放。"}/>}<Layout className="review trace-review">
         <div className="workbench-summary">
             <div className="workbench-summary-copy"><strong>原始输入与测试需求双向追溯对比</strong>
-                <span>测试需求 <b>{requirementItems.length}</b> 项 · 关联动态用例 <b className="workbench-green">0</b> 个</span>
+                <span>测试需求 <b>{requirementItems.length}</b> 项 · 关联动态用例 <b className="workbench-green">{dynamic.isFetching ? "…" : dynamic.isError ? "—" : cases.count}</b> 个</span>
+                {dynamic.isError && <span role="status" className="tc-feedback">
+                    {unpublished ? "该策划轮次尚无已发布用例" : "动态用例加载失败"}
+                    <Button type="link" size="small" onClick={() => dynamic.refetch()}>{unpublished ? "刷新" : "重试"}</Button>
+                </span>}
             </div>
             <div className="workbench-summary-actions">
                 {(rebuilding || saveInlineEdit.isPending || retryPublication.isPending) && !editRun.isError ?
@@ -1734,7 +1748,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             </div>
         </div>
         {topologyVisited && data.data && <div className="trace-container" hidden={!topologyOpen}>
-            <TraceTopology key={id} documents={data.data.documents} requirements={requirementItems} links={data.data.links}
+            <TraceTopology cases={cases} key={id} documents={data.data.documents} requirements={requirementItems} links={data.data.links}
                 onOpen={({documentId: docId, sourceNodeId, requirementId}) => {
                     setTopologyOpen(false);
                     if (mainSizes?.some(size => parseFloat(String(size)) === 0)) setMainSizes(defaultMainSizes);

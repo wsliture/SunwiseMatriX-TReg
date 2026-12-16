@@ -1,3 +1,4 @@
+import {CaseBadge, caseTitle, type DynamicCase, type indexCases} from "./DynamicCases";
 import {useMemo, useState} from "react";
 import {ApartmentOutlined, BookOutlined, ExperimentOutlined, FileTextOutlined, FullscreenExitOutlined,
     FullscreenOutlined, MinusOutlined, PlusOutlined, ReloadOutlined, UnorderedListOutlined,
@@ -8,14 +9,14 @@ import type {ReviewData, RequirementNode} from "./api";
 type Location = {documentId?: string; sourceNodeId?: string; requirementId?: string};
 type GraphInput = Pick<ReviewData, "documents" | "links" | "requirements">;
 type Tier = "document" | "section" | "requirement" | "testcase";
-export type TopologyCase = {id: string; title: string; status: string; requirementId: string};
+const emptyCases = {count: 0, byNode: new Map<string, DynamicCase[]>()};
 const columns = {
     document: {x: 28, width: 224, height: 68, label: "① 需求规格文档"},
     section: {x: 316, width: 248, height: 60, label: "② 需求规格功能章节"},
     requirement: {x: 632, width: 266, height: 64, label: "③ 测试需求"},
     testcase: {x: 964, width: 264, height: 58, label: "④ 测试用例"}
 };
-type Card = {key: string; tier: Tier; title: string; badge: string; count?: string; expandable?: boolean; location: Location};
+type Card = {test?: DynamicCase; key: string; tier: Tier; title: string; badge: string; count?: string; expandable?: boolean; location: Location};
 type Box = Card & {y: number};
 type Edge = {from: Box; to: Box; secondary: boolean};
 
@@ -43,12 +44,11 @@ export function buildTopology({documents, requirements, links}: GraphInput) {
     const sections = roots.flatMap(root => root.sections);
     const defaults = new Set(roots.map(root => root.doc.id));
     defaults.add("unlinked");
-    const initial = requirements.length <= 24 ? sections : roots[0]?.sections.slice(0, 2) ?? [];
-    initial.forEach(section => defaults.add(section.node.id));
+    sections.forEach(section => defaults.add(section.node.id));
     return {roots, sections, defaults, unlinked: requirements.filter(item => !linked.has(item.id))};
 }
 
-export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded: Set<string>) {
+export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded: Set<string>, byNode = emptyCases.byNode) {
     const boxes: Box[] = [];
     const edges: Edge[] = [];
     const placed = new Map<string, Box>();
@@ -62,8 +62,14 @@ export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded
         return box;
     }
     function placeRequirement(item: RequirementNode, source?: Location) {
-        const box = place({tier: "requirement", key: item.id, title: item.title, badge: item.businessId,
-            count: source ? undefined : "未关联章节", location: {...source, requirementId: item.id}});
+        const tests = byNode.get(item.id) ?? [];
+        const children = expanded.has(item.id) ? tests.map(test => place({
+            key: JSON.stringify([item.id, test.caseId]), tier: "testcase", test,
+            title: test.caseName, badge: test.caseId, location: {requirementId: item.id}
+        })) : [];
+        const box = place({tier: "requirement", expandable: tests.length > 0, key: item.id, title: item.title, badge: item.businessId,
+            count: source ? undefined : "未关联章节", location: {...source, requirementId: item.id}}, children);
+        children.forEach(to => edges.push({from: box, to, secondary: false}));
         placed.set(item.id, box);
         return box;
     }
@@ -91,24 +97,25 @@ export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded
     return {boxes, edges, height: cursor + 24};
 }
 
-export function TraceTopology({documents, requirements, links, onOpen}: GraphInput & {onOpen: (target: Location) => void}) {
+export function TraceTopology({documents, requirements, links, cases = emptyCases, onOpen}: GraphInput & {cases?: ReturnType<typeof indexCases>; onOpen: (target: Location) => void}) {
     const graph = useMemo(() => buildTopology({documents, requirements, links}), [documents, requirements, links]);
     const [overrides, setOverrides] = useState<Map<string, boolean>>(new Map());
     const [zoom, setZoom] = useState(100);
     const [hover, setHover] = useState<string>();
     const expanded = useMemo(() => {
         const keys = new Set(graph.defaults);
+        cases.byNode.forEach((_, key) => keys.add(key));
         overrides.forEach((open, key) => open ? keys.add(key) : keys.delete(key));
         return keys;
-    }, [graph, overrides]);
-    const layout = useMemo(() => layoutTopology(graph, expanded), [graph, expanded]);
+    }, [graph, overrides, cases.byNode]);
+    const layout = useMemo(() => layoutTopology(graph, expanded, cases.byNode), [graph, expanded, cases.byNode]);
     const highlight = new Set<string>();
     if (hover) {
         highlight.add(hover);
         // Traverse ancestors and descendants separately to exclude sibling branches.
         for (const direction of ["from", "to"] as const) {
             const branch = new Set([hover]);
-            for (let level = 0; level < 2; level++) {
+            for (let level = 0; level < 3; level++) {
                 for (const edge of layout.edges) if (branch.has(edge[direction].key)) {
                     const child = edge[direction === "from" ? "to" : "from"].key;
                     branch.add(child);
@@ -121,6 +128,7 @@ export function TraceTopology({documents, requirements, links, onOpen}: GraphInp
         const next = new Map<string, boolean>();
         graph.roots.forEach(({doc}) => next.set(doc.id, true));
         graph.sections.forEach(({node}) => next.set(node.id, open));
+        cases.byNode.forEach((_, key) => next.set(key, open));
         next.set("unlinked", open);
         setOverrides(next);
     }
@@ -133,7 +141,7 @@ export function TraceTopology({documents, requirements, links, onOpen}: GraphInp
                 <span><BookOutlined/> 需求规格 ({documents.length})</span> →
                 <span><FileTextOutlined/> 功能章节 ({graph.sections.length})</span> →
                 <span><UnorderedListOutlined/> 测试需求 ({requirements.length})</span> →
-                <span><ExperimentOutlined/> 测试用例 (0)</span>
+                <span><ExperimentOutlined/> 测试用例 ({cases.count})</span>
             </div>
             <div className="trace-actions">
                 <Button size="small" icon={<FullscreenOutlined/>} onClick={() => expandSections(true)}>全部展开</Button>
@@ -159,7 +167,7 @@ export function TraceTopology({documents, requirements, links, onOpen}: GraphInp
                             const mid = (x + end) / 2;
                             const active = highlight.has(from.key) && highlight.has(to.key);
                             return <path key={from.key + "/" + to.key} d={`M${x},${from.y} C${mid},${from.y} ${mid},${to.y} ${end},${to.y}`}
-                                stroke={active ? "#2563eb" : secondary ? "#a5b4fc" : "#b8c5d8"}
+                                stroke={to.tier === "testcase" ? (active ? "#059669" : "#6ee7b7") : active ? "#2563eb" : secondary ? "#a5b4fc" : "#b8c5d8"}
                                 strokeWidth={active ? 2.3 : 1.5} strokeDasharray={secondary ? "5 4" : undefined}
                                 opacity={hover && !active ? .15 : 1}/>;
                         })}
@@ -172,9 +180,12 @@ export function TraceTopology({documents, requirements, links, onOpen}: GraphInp
                             style={{left: col.x, top: box.y - col.height / 2, width: col.width, height: col.height,
                                 opacity: hover && !active ? .3 : 1}}
                             onMouseEnter={() => setHover(box.key)} onMouseLeave={() => setHover(undefined)}>
-                            <button className="trace-body" title={box.title} onClick={() => {setHover(undefined); onOpen(box.location)}}>
+                            {box.test ? <div className="trace-body" title={caseTitle(box.test)}>
+                                <span><em>{box.badge}</em><CaseBadge item={box.test} statusOnly/></span>
+                                <strong>{box.title}</strong>
+                            </div> : <button className="trace-body" title={box.title} onClick={() => {setHover(undefined); onOpen(box.location)}}>
                                 <span><em>{box.badge}</em>{box.count}</span><strong>{box.title}</strong>
-                            </button>
+                            </button>}
                             {box.expandable &&
                                 <button className="trace-toggle" aria-expanded={open} aria-label={(open ? "收起" : "展开") + box.title}
                                     onClick={() => {setHover(undefined); setOverrides(new Map(overrides).set(box.key, !open))}}>

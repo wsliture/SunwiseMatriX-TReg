@@ -6,7 +6,7 @@ import {api, type CurrentUser} from "./api";
 
 export type SettingsTab = "password" | "users" | "opencode" | "matrix";
 
-type MatrixSettingsValues = {callbackBase: string};
+type MatrixSettingsValues = {callbackBase: string; dynamicTestBase: string};
 
 function MatrixSettings() {
     const [form] = Form.useForm<MatrixSettingsValues>();
@@ -18,16 +18,20 @@ function MatrixSettings() {
     }, [query.data, form]);
     const save = useMutation({
         mutationFn: (value: MatrixSettingsValues) => api<MatrixSettingsValues>("/settings/matrix", {
-            method: "PUT", body: JSON.stringify({callbackBase: value.callbackBase ?? ""})
+            method: "PUT", body: JSON.stringify({callbackBase: value.callbackBase ?? "", dynamicTestBase: value.dynamicTestBase ?? ""})
         }),
         onSuccess: value => {
             client.setQueryData(["matrix-settings"], value);
+            void client.invalidateQueries({queryKey: ["dynamic-test-traceability"]});
             form.setFieldsValue(value);
         }
     });
     return <Form form={form} layout="vertical" onValuesChange={() => save.reset()} onFinish={value => save.mutate(value)}>
         <Form.Item name="callbackBase" label="Matrix 回调基地址" extra="用于投递进度和结果。留空会暂停回调。">
             <Input placeholder="http://192.168.4.20:8080/jeecg-boot" disabled={!query.isSuccess || save.isPending}/>
+        </Form.Item>
+        <Form.Item name="dynamicTestBase" label="动态测试服务基地址" extra="自动追加 /tc/api/traceability。留空关闭动态用例追溯。">
+            <Input placeholder="http://matrix.intra:8080" disabled={!query.isSuccess || save.isPending}/>
         </Form.Item>
         {query.error && <Alert type="error" showIcon message={query.error.message}/>}
         {save.error && <Alert type="error" showIcon message={save.error.message}/>}

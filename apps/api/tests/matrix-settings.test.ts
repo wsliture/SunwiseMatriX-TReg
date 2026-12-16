@@ -32,11 +32,14 @@ it("stores the normalized callback address", async () => {
     const controller = new SettingsController(db as any);
     const admin = {user: {id: "admin", role: "ADMIN"}};
     expect(await controller.updateMatrix(admin, {callbackBase: "http://192.0.2.5:8086/prefix/"}))
-        .toEqual({callbackBase: "http://192.0.2.5:8086/prefix"});
-    expect(await controller.getMatrix(admin)).toEqual({callbackBase: "http://192.0.2.5:8086/prefix"});
+        .toEqual({dynamicTestBase: "", callbackBase: "http://192.0.2.5:8086/prefix"});
+    expect(await controller.getMatrix(admin)).toEqual({dynamicTestBase: "", callbackBase: "http://192.0.2.5:8086/prefix"});
 
     await controller.updateMatrix(admin, {callbackBase: ""});
-    expect(await controller.getMatrix(admin)).toEqual({callbackBase: ""});
-    expect(findUnique.mock.calls.every(([{where}]) => where.key === "matrixCallbackBase")).toBe(true);
+    expect(await controller.getMatrix(admin)).toEqual({dynamicTestBase: "", callbackBase: ""});
+    await controller.updateMatrix(admin, {callbackBase: "", dynamicTestBase: "http://matrix.intra:8080/"});
+    expect(await controller.updateMatrix(admin, {callbackBase: ""})).toEqual({callbackBase: "", dynamicTestBase: "http://matrix.intra:8080"});
+    await expect(controller.updateMatrix(admin, {callbackBase: "", dynamicTestBase: "file:///tmp"})).rejects.toThrow();
+    await expect(controller.updateMatrix(admin, {callbackBase: "", dynamicTestBase: ""})).resolves.toMatchObject({dynamicTestBase: ""});
     expect(settings.get("matrixStartStopIp")).toBe("192.0.2.9");
 });

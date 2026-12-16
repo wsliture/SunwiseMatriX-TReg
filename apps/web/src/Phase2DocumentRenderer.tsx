@@ -1,5 +1,6 @@
+import {CaseContext, CaseLinks} from "./DynamicCases";
 import {BrowseLink} from "./navigation";
-import {type ReactNode, createElement, useCallback, useEffect, useRef, useState} from "react";
+import {type ReactNode, createElement, useCallback, useContext, useEffect, useRef, useState} from "react";
 import {Alert, Button, Input, Modal, Popconfirm, Select, Tag, Tooltip} from "antd";
 import {AuditOutlined, DeleteOutlined, EditOutlined, PlusOutlined, QuestionCircleOutlined} from "@ant-design/icons";
 import type {Phase2Block, Phase2Chapter, Phase2EditBinding, Phase2ReferenceOperation, Phase2RequirementOperation, Phase2TableOperation, Phase2TextPart, RequirementDiffAnnotation, SourceRefOption, SourceTableOption, TraceLink} from "./api";
@@ -64,13 +65,14 @@ function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false
     drafts?: Record<string, unknown>; availableSourceRefs?: SourceRefOption[]; annotation?: RequirementDiffAnnotation
 }) {
     const [expanded, setExpanded] = useState(false);
+    const cases = useContext(CaseContext).get(targetId ?? "");
     if (!targetId && !(editing && binding)) return null;
     const values = [...new Map(links.filter(link => link.targetNodeId === targetId)
         .map(link => [link.sourceNodeId, link])).values()];
     const hasDraft = Boolean(editing && binding && Object.prototype.hasOwnProperty.call(drafts || {}, binding.edit_key));
     const draftRefs = hasDraft ? (drafts?.[binding!.edit_key] as string[] || []) : undefined;
     const diffRefs = annotation?.sourceRefs;
-    if (!values.length && !hasDraft && !diffRefs?.length && !annotation?.changedFields?.includes("sourceRefs") && !(editing && binding)) return null;
+    if (!cases && !values.length && !hasDraft && !diffRefs?.length && !annotation?.changedFields?.includes("sourceRefs") && !(editing && binding)) return null;
     const collapse = compact && !editing && values.length > 4;
     const visibleLinks = collapse && !expanded ? values.slice(0, 4) : values;
     const Wrapper = inline ? "span" : "div";
@@ -82,7 +84,7 @@ function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false
         : [link.sourceNode.document?.name.replace(/\.docx$/i, ""), link.sourceNode.number || link.sourceNode.title].filter(Boolean).join(" ");
     const diffColor = (sourceRef: string) => counterpart.has(sourceRef) ? "blue" : annotation?.side === "before" ? "red" : "green";
     return <Wrapper className={inline ? "trace-source-links trace-source-links-inline" : "trace-source-links trace-source-links-block"}>
-        <span className={`trace-source-label${editing && binding ? " phase2-editable-source" : ""}`} onClick={openEditor}>追溯来源：</span>
+        {(!cases || values.length > 0 || editing) && <span className={`trace-source-label${editing && binding ? " phase2-editable-source" : ""}`} onClick={openEditor}>追溯来源：</span>}
         {hasDraft ? draftRefs!.map(sourceRef => {
             const option = sourceOption(availableSourceRefs, sourceRef);
             return <Tag color="blue" key={sourceRef} className="phase2-editable-source" onClick={openEditor}>
@@ -100,6 +102,7 @@ function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false
         </Tag>)}
         {collapse && <button type="button" className="trace-source-expand" aria-expanded={expanded}
             onClick={() => setExpanded(value => !value)}>{expanded ? "收起" : `展开其余 ${values.length - 4} 项`}</button>}
+        {cases && <CaseLinks items={cases}/>}
         {!editing && showLocate && sourceHref && values.length > 0 &&
             <BrowseLink className="trace-source-locate" to={sourceHref(values[0])}
                 onFollow={() => onSource(values[0])}>定位源文档</BrowseLink>}
@@ -578,7 +581,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
                         while (values.length < (block.rows?.length || 0)) values.push("");
                         values[rowIndex] = value;
                         onTableOperation?.({...addedColumn, initial_value: {...draft, values}})
-                    }}/> : block.cellBindings?.[rowIndex]?.[index] ? <EditablePart part={{text: cell, editable: true, binding: block.cellBindings[rowIndex][index]!}} editing={editing && !requirementPendingDelete && !columnPendingDelete} drafts={drafts} onDraft={onDraft} tableCell annotation={annotation}/> : block.coverageRows?.[rowIndex] && renderCoverageCell ? renderCoverageCell(block.coverageRows[rowIndex], index, cell) : cell}{index === 1 && rowId ?
+                    }}/> : block.cellBindings?.[rowIndex]?.[index] ? <EditablePart part={{text: cell, editable: true, binding: block.cellBindings[rowIndex][index]!}} editing={editing && !requirementPendingDelete && !columnPendingDelete} drafts={drafts} onDraft={onDraft} tableCell annotation={annotation}/> : block.coverageRows?.[rowIndex] && renderCoverageCell ? renderCoverageCell(block.coverageRows[rowIndex], index, cell) : cell}{index === Math.min(1, row.length - 1) && rowId ?
                         <TraceSourceLinks targetId={rowId} links={links} onSource={onSource} sourceHref={sourceHref} inline compact={workbench} editing={editing && !requirementPendingDelete} binding={block.rowSourceBindings?.[rowIndex]} onEditSources={onEditSources} drafts={drafts} availableSourceRefs={availableSourceRefs} annotation={rowAnnotation}/> : null}
                         {editing && !added && index === row.length - 1 && block.rowRequirementKeys?.[rowIndex] && block.requirementBinding && (
                             <Button className="phase2-table-row-delete" type="text" danger size="small" title={requirementPendingDelete ? "撤销删除" : "删除TR"} icon={<DeleteOutlined/>}

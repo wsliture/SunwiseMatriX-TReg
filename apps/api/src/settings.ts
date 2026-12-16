@@ -6,7 +6,7 @@ import {mkdir, readFile, rename, writeFile} from "node:fs/promises";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
 
-import {normalizeMatrixAddress} from "./matrix-settings.js";
+import {normalizeDynamicTestBase, normalizeMatrixAddress} from "./matrix-settings.js";
 
 const configDirectory = process.env.OPENCODE_CONFIG_DIR || "/opencode-config";
 const configPath = path.join(configDirectory, "opencode.json");
@@ -47,18 +47,23 @@ export class SettingsController {
     @Get("matrix") async getMatrix(@Req() request: any) {
         requireAdmin(request);
         const setting = await this.db.systemSetting.findUnique({where: {key: "matrixCallbackBase"}});
-        return {callbackBase: setting?.value ?? ""};
+        const dynamic = await this.db.systemSetting.findUnique({where: {key: "dynamicTestBase"}});
+        return {callbackBase: setting?.value ?? "", dynamicTestBase: dynamic?.value ?? ""};
     }
 
-    @Put("matrix") async updateMatrix(@Req() request: any, @Body() body: {callbackBase?: unknown}) {
+    @Put("matrix") async updateMatrix(@Req() request: any, @Body() body: {callbackBase?: unknown; dynamicTestBase?: unknown}) {
         requireAdmin(request);
         const key = "matrixCallbackBase", value = normalizeMatrixAddress(body?.callbackBase);
+        const changes = [{key, value}];
+        if (body.dynamicTestBase !== undefined) {
+            changes.push({key: "dynamicTestBase", value: normalizeDynamicTestBase(body.dynamicTestBase)});
+        }
         await this.db.$transaction([
-            this.db.systemSetting.upsert({where: {key}, create: {key, value}, update: {value}}),
+            ...changes.map(({key, value}) => this.db.systemSetting.upsert({where: {key}, create: {key, value}, update: {value}})),
             this.db.auditLog.create({data: {userId: request.user.id, action: "MATRIX_CONFIG_CHANGED",
                 resourceType: "SystemSetting", resourceId: key}})
         ]);
-        return {callbackBase: value};
+        return this.getMatrix(request);
     }
 
     @Post("users") async createUser(@Req() request: any, @Body() body: { username?: string; password?: string }) {
