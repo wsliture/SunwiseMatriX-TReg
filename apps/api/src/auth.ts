@@ -20,6 +20,7 @@ import {MATRIX_ANONYMOUS_USER, MATRIX_ANONYMOUS_USER_ID, MATRIX_PROJECT_ACCESS, 
     type MatrixResource} from "./matrix-project-access.js";
 
 const secret = () => new TextEncoder().encode(process.env.JWT_SECRET || "development-secret-change-me-now");
+const cookieName = () => process.env.COOKIE_NAME?.trim() || "access_token";
 const secureCookies = () => process.env.COOKIE_SECURE?.trim().toLowerCase() === "true";
 const ACCESS_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 const cookieOptions = (path: string, maxAge?: number) => ({
@@ -40,7 +41,7 @@ export class AuthGuard implements CanActivate {
         const integration = Reflect.getMetadata(MATRIX_ENDPOINT, context.getClass()) === true;
         if (integration) return true;
         if (request.method === "POST" && ["/api/auth/login", "/api/auth/logout"].includes(route)) return true;
-        const token = request.cookies?.access_token;
+        const token = request.cookies?.[cookieName()];
         if (token) {
             const session = await jwtVerify(token, secret()).catch(() => null);
             if (session && session.payload.sub !== MATRIX_ANONYMOUS_USER_ID) {
@@ -124,12 +125,12 @@ export class AuthController {
         password: string
     }, @Res({passthrough: true}) res: any) {
         const result = await this.auth.login(body.username, body.password);
-        res.setCookie("access_token", result.access, cookieOptions("/", ACCESS_TOKEN_TTL_SECONDS));
+        res.setCookie(cookieName(), result.access, cookieOptions("/", ACCESS_TOKEN_TTL_SECONDS));
         return result.user
     }
 
     @Post("logout") logout(@Res({passthrough: true}) res: any) {
-        res.clearCookie("access_token", cookieOptions("/"));
+        res.clearCookie(cookieName(), cookieOptions("/"));
         return {ok: true}
     }
 
@@ -138,7 +139,7 @@ export class AuthController {
         newPassword: string
     }, @Res({passthrough: true}) res: any) {
         const result = await this.auth.changePassword(req.user.id, body.currentPassword, body.newPassword);
-        res.clearCookie("access_token", cookieOptions("/"));
+        res.clearCookie(cookieName(), cookieOptions("/"));
         return result
     }
 

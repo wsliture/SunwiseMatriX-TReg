@@ -414,6 +414,7 @@ Reviewer可以填写修改建议。评分按可评估章节独立保存，不对
 | `OPENCODE_PASSWORD` | OpenCode Basic Auth密码 | 必须修改 |
 | `PROJECTS_ROOT` | 项目共享目录 | `/data/projects` |
 | `WEB_ORIGIN` | 允许携带Cookie的前端来源 | `http://localhost:5173` |
+| `COOKIE_NAME` | 登录 Cookie 名称，未设置或留空时使用默认值。同一主机不同端口的部署应分别设置，例如 `matrix_a_access_token` 和 `matrix_b_access_token`。改名后需重新创建 API 容器并重新登录 | `access_token` |
 | `COOKIE_SECURE` | 是否仅通过HTTPS发送登录Cookie；HTTP部署必须为`false` | `false` |
 | `PHASE2_CONCURRENCY` | Worker并发任务数 | `2` |
 | `MAX_ARCHIVE_BYTES` | ZIP上传大小上限 | `1073741824` |

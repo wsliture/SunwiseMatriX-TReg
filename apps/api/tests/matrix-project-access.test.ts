@@ -17,7 +17,8 @@ function fixture() {
         if (options.public) Reflect.defineMetadata(MATRIX_ENDPOINT, true, controller);
         if (resource) Reflect.defineMetadata(MATRIX_PROJECT_ACCESS, {param: "id", resource}, handler);
         const request = {
-            method: "POST", url: "/api/fixture", params: {id}, cookies: {access_token: options.token},
+            method: "POST", url: "/api/fixture", params: {id},
+            cookies: {[process.env.COOKIE_NAME?.trim() || "access_token"]: options.token},
             headers: {"x-real-ip": "192.0.2.5"}, ip: "192.0.2.99", user: undefined
         };
         return guard.canActivate({getClass: () => controller, getHandler: () => handler,

@@ -1,8 +1,52 @@
 import {hash} from "argon2";
-import {describe, expect, it, vi} from "vitest";
-import {AuthController, AuthService} from "../src/auth.js";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+import {AuthController, AuthGuard, AuthService} from "../src/auth.js";
 
 describe("simple access-token authentication", () => {
+    beforeEach(() => { vi.stubEnv("COOKIE_NAME", undefined); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it.each(["", "   "])("uses the default cookie for a blank name %j", name => {
+        vi.stubEnv("COOKIE_NAME", name);
+        const response = {clearCookie: vi.fn()};
+        new AuthController({} as any).logout(response);
+        expect(response.clearCookie).toHaveBeenCalledWith("access_token", expect.objectContaining({path: "/"}));
+    });
+
+    it("uses only the configured cookie for login, authentication and session cleanup", async () => {
+        vi.stubEnv("COOKIE_NAME", " matrix_b_access_token ");
+        const passwordHash = await hash("password123");
+        const db = {user: {findUnique: vi.fn().mockResolvedValue({
+            id: "user-b", username: "reviewer", role: "REVIEWER", passwordHash
+        })}} as any;
+        const auth = new AuthService(db);
+        const controller = new AuthController(auth);
+        const response = {setCookie: vi.fn(), clearCookie: vi.fn()};
+        await controller.login({username: "reviewer", password: "password123"}, response);
+        expect(response.setCookie).toHaveBeenCalledWith("matrix_b_access_token", expect.any(String),
+            expect.objectContaining({path: "/", httpOnly: true}));
+        const token = response.setCookie.mock.calls[0][1];
+        const guard = new AuthGuard(db);
+        const request = {url: "/api/private", cookies: {
+            access_token: "invalid", matrix_a_access_token: "invalid", matrix_b_access_token: token
+        }};
+        const context = {getClass: () => AuthController, getHandler: () => controller.changePassword,
+            switchToHttp: () => ({getRequest: () => request})} as any;
+        await expect(guard.canActivate(context)).resolves.toBe(true);
+        expect(request).toHaveProperty("user.id", "user-b");
+        Object.assign(request, {cookies: {access_token: token, matrix_a_access_token: token}});
+        await expect(guard.canActivate(context)).rejects.toThrow("Unauthorized");
+
+        controller.logout(response);
+        vi.spyOn(auth, "changePassword").mockResolvedValue({ok: true});
+        await controller.changePassword(request, {currentPassword: "password123", newPassword: "newpassword"}, response);
+        expect(response.clearCookie).toHaveBeenCalledTimes(2);
+        for (const call of [1, 2]) {
+            expect(response.clearCookie).toHaveBeenNthCalledWith(call, "matrix_b_access_token",
+                expect.objectContaining({path: "/"}));
+        }
+    });
+
     it("logs in without creating server-side refresh-token state", async () => {
         const passwordHash = await hash("password123");
         const db = {

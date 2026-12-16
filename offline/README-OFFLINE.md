@@ -68,7 +68,10 @@ vi data/opencode-config/opencode.json
 ```dotenv
 WEB_ORIGIN=http://192.168.1.100:8089
 COOKIE_SECURE=false
+COOKIE_NAME=access_token
 ```
+
+同一主机名或 IP 下的不同端口共享 Cookie。多套部署请在各自的 `.env` 中设置不同的 `COOKIE_NAME`，例如 8089 使用 `matrix_a_access_token`，19520 使用 `matrix_b_access_token`。未设置或留空时默认使用 `access_token`。改名后需重新创建 API 容器并重新登录。
 
 离线服务器当前通过HTTP的`8089`端口访问，因此必须保持`COOKIE_SECURE=false`。后续配置HTTPS反向代理后再改为`true`。
 
