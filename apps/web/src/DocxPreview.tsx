@@ -1,3 +1,4 @@
+import {type Chapter, partialHint, statusLabel} from "./Coverage";
 import {isPlainNavigation} from "./navigation";
 import {useCallback, useEffect, useRef, useState} from "react";
 import {renderAsync} from "docx-preview";
@@ -46,7 +47,7 @@ function arrangeReadingSections(wrapper: HTMLElement) {
 }
 
 export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onNodeClick, nodeHref, onSectionText,
-    reading = false, sourceCounts}: {
+    reading = false, temporaryHighlight, coverageIndex}: {
     documentId?: string;
     nodes: DocumentNode[];
     activeNodeId?: string;
@@ -54,13 +55,15 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
     onNodeClick: (id: string) => void;
     nodeHref?: (id: string) => string;
     reading?: boolean;
-    sourceCounts?: ReadonlyMap<string, number>;
+    temporaryHighlight?: boolean;
+    coverageIndex?: ReadonlyMap<string, Chapter>;
     onSectionText?: (documentId: string, sections: Map<string, string>) => void;
 }) {
     const navigationRef = useRef({nodeHref, onNodeClick, onSectionText});
     navigationRef.current = {nodeHref, onNodeClick, onSectionText};
     const shell = useRef<HTMLDivElement>(null), container = useRef<HTMLDivElement>(null);
     const naturalSize = useRef({width: 0, height: 0});
+    const [missingHeading, setMissingHeading] = useState(false);
     const [loading, setLoading] = useState(false), [error, setError] = useState<string>();
     const [zoomMode, setZoomMode] = useState<ZoomMode>("fit"), [scale, setScale] = useState(1);
     const [touchToolbarOpen, setTouchToolbarOpen] = useState(false);
@@ -194,6 +197,7 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
     }, [fitToWidth, reading, zoomMode]);
     useEffect(() => {
         if (!container.current) return;
+        setMissingHeading(false);
         container.current.querySelectorAll(".source-highlight").forEach(item => item.classList.remove("source-highlight"));
         if (!activeNodeId) return;
         if (nodes.some(node => node.id === activeNodeId && isSourcePreamble(node))) {
@@ -201,22 +205,27 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
             return;
         }
         const target = container.current.querySelector<HTMLElement>(`[data-source-node-id="${CSS.escape(activeNodeId)}"]`);
+        if (!target && temporaryHighlight && !loading) setMissingHeading(true);
         const highlight = target?.closest(".source-reader-section") ?? target;
         highlight?.classList.add("source-highlight");
-        target?.scrollIntoView({behavior: "smooth", block: "center"})
-    }, [activeNodeId, loading, navigationKey, nodes, reading]);
+        target?.scrollIntoView({behavior: "smooth", block: "center"});
+        if (!temporaryHighlight) return;
+        const timer = setTimeout(() => highlight?.classList.remove("source-highlight"), 2600);
+        return () => clearTimeout(timer);
+    }, [activeNodeId, loading, navigationKey, nodes, reading, temporaryHighlight]);
     useEffect(() => {
         if (!reading || loading) return;
         container.current?.querySelectorAll<HTMLElement>(".source-reader-heading[data-source-node-id]").forEach(heading => {
             heading.querySelector(".source-reader-count")?.remove();
-            const count = sourceCounts?.get(heading.dataset.sourceNodeId!);
-            if (!count) return;
+            const chapter = coverageIndex?.get(heading.dataset.sourceNodeId!);
+            if (!chapter) return;
             const badge = heading.ownerDocument.createElement("span");
-            badge.className = "source-reader-count";
-            badge.textContent = `已追溯 ${count} 项需求`;
+            badge.className = "source-reader-count cov-" + chapter.status;
+            badge.textContent = statusLabel(chapter);
+            if (chapter.status === "partial") badge.title = partialHint;
             heading.append(badge)
         });
-    }, [loading, reading, sourceCounts]);
+    }, [loading, reading, coverageIndex]);
     useEffect(() => {
         if (!touchToolbarOpen) return;
         const closeOnOutsidePointer = (event: PointerEvent) => {
@@ -256,6 +265,7 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
             </div>
         </div>}
         {loading && <Spin aria-label="正在渲染 DOCX"/>}
+        {missingHeading && !loading && !error && <Alert type="warning" showIcon message="原文章节暂不可定位"/>}
         {error && <Alert type="error" showIcon message="DOCX预览失败" description={error}/>}
         <div ref={container} className="docx-preview"/>
     </div>

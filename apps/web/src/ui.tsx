@@ -1,3 +1,4 @@
+import {CoverageButton, CoverageFilter, type Filter, filterTree, indexCoverage, partialHint, symbols} from "./Coverage";
 import {dynamicTraceFeedback} from "./dynamicTraceFeedback";
 import {CaseContext, indexCases, type CaseMapping} from "./DynamicCases";
 import {TraceTopology} from "./TraceTopology";
@@ -1114,7 +1115,24 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         [dynamic.data, dynamic.isError, requirementItems]);
     const feedback = dynamic.isError ? dynamicTraceFeedback(dynamic.error) : undefined;
     const workbenchRequirementIds = useMemo(() => new Set(requirementItems.map(item => item.id)), [requirementItems]);
-    const coverage = data.data ? `${data.data.requirementCoverage}%` : "—";
+    const coverageIndex = useMemo(() => indexCoverage(data.data), [data.data?.documents, data.data?.requirementCoverageDetails]);
+    const [directoryFilter, setDirectoryFilter] = useState<Filter>("all");
+    const [directorySearch, setDirectorySearch] = useState("");
+    useEffect(() => {setDirectoryFilter("all"); setDirectorySearch("")}, [id, documentId]);
+    const [coverageTarget, setCoverageTarget] = useState<string>();
+    useEffect(() => {
+        if (coverageTarget && activeSourceNodeId !== coverageTarget) setCoverageTarget(undefined);
+    }, [coverageTarget, activeSourceNodeId]);
+    function locateChapter(doc: string, node: string) {
+        setTopologyOpen(false);
+        setTracePopoverNodeId(undefined);
+        if (mainSizes?.some(size => parseFloat(String(size)) === 0)) setMainSizes(defaultMainSizes);
+        setCoverageTarget(node);
+        setDocumentId(doc);
+        setSource(node);
+        setSourceNavigationKey(key => key + 1);
+        navigate(sourceHref(doc, node));
+    }
     const selectedSourceText = sourceSectionText?.documentId === documentId ? sourceSectionText?.sections : undefined;
     const selectedDocument = data.data?.documents.find(item => item.id === documentId),
         generation = data.data?.generation,
@@ -1122,15 +1140,6 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         generationFinalizing = generationActive && ["generate_phase2_traceability", "finalize_phase2_document"]
             .includes(String(generation?.currentStage || "").split(":", 1)[0]),
         selectedRequirement = requirements.find(item => item.id === activeRequirementId),
-        sourceCounts = useMemo(() => {
-            const counts = new Map<string, number>();
-            for (const link of data.data?.links || []) {
-                if (visibleIds.has(link.targetNodeId) && (link.targetNode.nodeType === "requirement" || link.targetNode.artifact === "hardware-interface-model.json")) {
-                    counts.set(link.sourceNodeId, (counts.get(link.sourceNodeId) || 0) + 1);
-                }
-            }
-            return counts
-        }, [data.data?.links, visibleIds]),
         requirementTree = useMemo(() => treeOf(requirements.filter(node => node.nodeType !== "requirement"), node =>
             <BrowseLink className="requirement-tree-link" to={requirementHref(node.id)} onFollow={() => gotoRequirement(node.id)}>{node.number ? `${node.number} ` : ""}{node.title}</BrowseLink>), [requirements, id, searchParams]);
     const latestReviews = useMemo(() => {
@@ -1391,26 +1400,40 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         traceContent = <div className="trace-popover-content">{trace.isLoading ?
             <Spin/> : uniqueTraceLinks.length ? <>{traceGroup("测试章节", sectionLinks)}{traceGroup("测试需求TR", requirementLinks, true)}</> :
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前章节暂无追溯"/>}</div>,
-        sourceTree = treeOf(selectedDocument?.nodes || [], node => <Popover open={tracePopoverNodeId === node.id}
-                                                                            placement="rightTop" trigger="click" arrow
-                                                                            autoAdjustOverflow
-                                                                            getPopupContainer={() => window.document.body}
-                                                                            overlayClassName="trace-popover"
-                                                                            title={`${node.number && node.number !== "PREAMBLE" ? node.number : node.title} 的追溯关系`}
-                                                                            content={traceContent}
-                                                                            onOpenChange={open => {
-                                                                                if (open) {
-                                                                                    cancelDirectoryClose(sourceCloseTimer);
-                                                                                    setSourceDirectoryOpen(true);
-                                                                                    setSource(node.id);
-                                                                                    setTracePopoverNodeId(node.id)
-                                                                                } else if (tracePopoverNodeId === node.id) {
-                                                                                    setTracePopoverNodeId(undefined);
-                                                                                    scheduleSourceDirectoryClose()
-                                                                                }
-                                                                            }}><span><BrowseLink to={sourceHref(selectedDocument?.id, node.id)} onFollow={() => { setSource(node.id); setTracePopoverNodeId(node.id); setSourceDirectoryOpen(true) }}
-            className="source-tree-title">{node.number && node.number !== "PREAMBLE" ? `${node.number} ` : ""}{node.title}{sourceCounts.get(node.id) ?
-            <Badge count={sourceCounts.get(node.id)} className="trace-count"/> : null}</BrowseLink></span></Popover>),
+        sourceTree = treeOf(filterTree(selectedDocument?.nodes || [], coverageIndex, directoryFilter, directorySearch), node => {
+            const chapter = coverageIndex.get(node.id);
+            const title = <BrowseLink to={sourceHref(selectedDocument?.id, node.id)} onFollow={() => {
+                setSource(node.id);
+                setSourceNavigationKey(key => key + 1);
+                setTracePopoverNodeId(chapter?.status === "uncovered" ? undefined : node.id);
+                setSourceDirectoryOpen(true);
+            }} className="source-tree-title">
+                {node.number && node.number !== "PREAMBLE" ? node.number + " " : ""}{node.title}
+                <b className={"cov-" + (chapter?.status ?? "outside")}
+                    title={!chapter ? "统计范围外" : chapter.status === "partial" ? partialHint : chapter.covered ? "已覆盖" : "未覆盖"}>
+                    {chapter ? symbols[chapter.status] : "◇"}{chapter?.covered && " " + chapter.requirementIds.length}
+                </b>
+            </BrowseLink>;
+            if (chapter?.status === "uncovered") return title;
+            return <Popover open={tracePopoverNodeId === node.id}
+                placement="rightTop" trigger="click" arrow
+                autoAdjustOverflow
+                getPopupContainer={() => window.document.body}
+                overlayClassName="trace-popover"
+                title={`${node.number && node.number !== "PREAMBLE" ? node.number : node.title} 的追溯关系`}
+                content={traceContent}
+                onOpenChange={open => {
+                    if (open) {
+                        cancelDirectoryClose(sourceCloseTimer);
+                        setSourceDirectoryOpen(true);
+                        setSource(node.id);
+                        setTracePopoverNodeId(node.id)
+                    } else if (tracePopoverNodeId === node.id) {
+                        setTracePopoverNodeId(undefined);
+                        scheduleSourceDirectoryClose()
+                    }
+                }}><span>{title}</span></Popover>;
+        }),
         sourceNodeMap = new Map((selectedDocument?.nodes || []).map(node => [node.id, node])),
         isInsideCollapsedNode = (collapsedId: string, nodeId: string) => {
             let currentId: string | undefined = nodeId;
@@ -1434,26 +1457,32 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         validRequestedChapter = requestedChapter && CHAPTERS.some(item => item[3] === requestedChapter),
         requestedChapterAvailable = requestedChapter && requirements.some(node => node.nodeType === "section" && node.number === requestedChapter);
     const sourceDirectory = <aside className="tree-pane review-tree-pane"><Typography.Title
-        level={5}>源文档</Typography.Title>
+        level={5}>源文档目录</Typography.Title>
+        <CoverageFilter directory filter={directoryFilter} setFilter={setDirectoryFilter}
+            search={directorySearch} setSearch={setDirectorySearch}
+            items={Array.from(coverageIndex.values()).filter(item => item.documentId === documentId)}/>
+        {!sourceTree.length && <p>暂无匹配章节</p>}
         {selectedDocument?.parseStatus === "FAILED" &&
-            <Alert type="error" message="DOCX结构解析失败" description={selectedDocument.parseError}/>}<Tree blockNode
-                                                                                                             showLine
-                                                                                                             treeData={sourceTree}
-                                                                                                             selectedKeys={activeSourceNodeId ? [activeSourceNodeId] : []}
-                                                                                                             defaultExpandAll
-                                                                                                             onExpand={(_, info) => {
-                                                                                                                 if (!info.expanded && tracePopoverNodeId && isInsideCollapsedNode(String(info.node.key), tracePopoverNodeId)) setTracePopoverNodeId(undefined)
-                                                                                                             }}
-                                                                                                             onSelect={keys => {
-                                                                                                                 if (keys[0]) navigate(sourceHref(documentId, String(keys[0])));
-                                                                                                                 setTimeout(() => {
-                                                                                                                     if (!tracePopoverNodeIdRef.current) setSourceDirectoryOpen(false)
-                                                                                                                 }, 50)
-                                                                                                             }}/>
+            <Alert type="error" message="DOCX结构解析失败" description={selectedDocument.parseError}/>}
+        <Tree blockNode key={JSON.stringify([documentId, directoryFilter, directorySearch])}
+            showLine treeData={sourceTree} selectedKeys={activeSourceNodeId ? [activeSourceNodeId] : []}
+            defaultExpandAll onExpand={(_, info) => {
+                if (!info.expanded && tracePopoverNodeId && isInsideCollapsedNode(String(info.node.key), tracePopoverNodeId))
+                    setTracePopoverNodeId(undefined);
+            }}
+            onSelect={(_, info) => {
+                const key = String(info.node.key);
+                navigate(sourceHref(documentId, key));
+                if (coverageIndex.get(key)?.covered === false) return;
+                setTimeout(() => {
+                    if (!tracePopoverNodeIdRef.current) setSourceDirectoryOpen(false)
+                }, 50)
+            }}/>
     </aside>;
     const sourceDocument = <main className="document docx-pane review-document-pane">
         {sourceReading && selectedDocument && <header className="source-reader-header"><h2>{selectedDocument.name}</h2></header>}
-        <DocxPreview reading={sourceReading} sourceCounts={sourceCounts}
+        <DocxPreview reading={sourceReading} coverageIndex={coverageIndex}
+        temporaryHighlight={!!coverageTarget && coverageTarget === activeSourceNodeId}
         documentId={documentId} nodes={selectedDocument?.nodes || []} activeNodeId={activeSourceNodeId}
         navigationKey={sourceNavigationKey} onSectionText={(documentId, sections) => setSourceSectionText({documentId, sections})}
         nodeHref={nodeId => sourceHref(documentId, nodeId)} onNodeClick={nodeId => {
@@ -1779,7 +1808,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                         <CheckCircleFilled/>修改已发布
                     </span>}
 
-                <span className="workbench-coverage"><ClockCircleOutlined/> 需求覆盖率： <b className="workbench-green">{coverage}</b></span>
+                <CoverageButton data={data.data} index={coverageIndex} locate={locateChapter}/>
                 <div className="workbench-view"><Button icon={<LayoutOutlined/>} type="text" aria-pressed={!topologyOpen} onClick={() => setTopologyOpen(false)}>双栏对照</Button>
                     <Button icon={<ApartmentOutlined/>} type="text" aria-pressed={topologyOpen}
                         disabled={documentEditing || interactionLocked}
@@ -1788,8 +1817,12 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             </div>
         </div>
         {topologyVisited && data.data && <div className="trace-container" hidden={!topologyOpen}>
-            <TraceTopology cases={cases} key={id} documents={data.data.documents} requirements={requirementItems} links={data.data.links}
+            <TraceTopology coverageIndex={coverageIndex} uncovered={data.data.requirementCoverageDetails?.uncovered} cases={cases} key={id} documents={data.data.documents} requirements={requirementItems} links={data.data.links}
                 onOpen={({documentId: docId, sourceNodeId, requirementId}) => {
+                    if (docId && sourceNodeId && !requirementId && coverageIndex.get(sourceNodeId)?.covered === false) {
+                        locateChapter(docId, sourceNodeId);
+                        return;
+                    }
                     setTopologyOpen(false);
                     if (mainSizes?.some(size => parseFloat(String(size)) === 0)) setMainSizes(defaultMainSizes);
                     if (docId) {

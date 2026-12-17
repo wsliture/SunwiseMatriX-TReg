@@ -1,10 +1,11 @@
+import {type Chapter, partialHint, statusLabel} from "./Coverage";
 import {CaseBadge, caseTitle, type DynamicCase, type indexCases} from "./DynamicCases";
 import {MatrixNavigation, validItemId} from "./matrixNavigation";
 import {useContext, useMemo, useState} from "react";
 import {ApartmentOutlined, BookOutlined, ExperimentOutlined, FileTextOutlined, FullscreenExitOutlined,
     FullscreenOutlined, MinusOutlined, PlusOutlined, ReloadOutlined, UnorderedListOutlined,
     ZoomInOutlined, ZoomOutOutlined} from "@ant-design/icons";
-import {Button, Empty} from "antd";
+import {Button, Checkbox, Empty} from "antd";
 import type {ReviewData, RequirementNode} from "./api";
 
 type Location = {documentId?: string; sourceNodeId?: string; requirementId?: string};
@@ -17,11 +18,11 @@ const columns = {
     requirement: {x: 632, width: 266, height: 64, label: "③ 测试需求"},
     testcase: {x: 964, width: 264, height: 58, label: "④ 测试用例"}
 };
-type Card = {test?: DynamicCase; key: string; tier: Tier; title: string; badge: string; count?: string; expandable?: boolean; location: Location};
+type Card = {gap?: Chapter; test?: DynamicCase; key: string; tier: Tier; title: string; badge: string; count?: string; expandable?: boolean; location: Location};
 type Box = Card & {y: number};
 type Edge = {from: Box; to: Box; secondary: boolean};
 
-export function buildTopology({documents, requirements, links}: GraphInput) {
+export function buildTopology({documents, requirements, links}: GraphInput, gaps?: Map<string, Chapter>) {
     const targets = new Map<string, Set<string>>();
     for (const link of links) {
         const ids = targets.get(link.sourceNodeId) ?? new Set<string>();
@@ -32,11 +33,12 @@ export function buildTopology({documents, requirements, links}: GraphInput) {
     const roots = documents.map(doc => {
         const sections = doc.nodes.flatMap(node => {
             const ids = targets.get(node.id);
-            if (!ids) return [];
-            const items = requirements.filter(item => ids.has(item.id));
-            if (!items.length) return [];
+            const chapter = gaps?.get(node.id);
+            const gap = chapter && !chapter.covered ? chapter : undefined;
+            const items = ids ? requirements.filter(item => ids.has(item.id)) : [];
+            if (!items.length && !gap) return [];
             items.forEach(item => linked.add(item.id));
-            return [{node, items}];
+            return [{node, items, gap}];
         });
         return {doc, sections};
     });
@@ -76,14 +78,20 @@ export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded
     }
     for (const {doc, sections} of graph.roots) {
         const children: Box[] = [];
-        if (expanded.has(doc.id)) for (const {node, items} of sections) {
+        if (expanded.has(doc.id)) for (const {node, items, gap} of sections) {
             const source = {documentId: doc.id, sourceNodeId: node.id};
             const visible = expanded.has(node.id) ? items : [];
             const own = visible.filter(item => !placed.has(item.id)).map(item => placeRequirement(item, source));
-            const section = place({tier: "section", key: node.id, badge: "功能章节", expandable: true,
-                title: [node.number, node.title].filter(Boolean).join(" "), count: items.length + " 需求",
-                location: {...source, requirementId: items[0].id}}, own);
+            const notice = gap && expanded.has(node.id) ? place({
+                tier: "requirement", key: "gap:" + node.id, gap, badge: "覆盖状态",
+                title: statusLabel(gap), location: source
+            }) : undefined;
+            if (notice) own.push(notice);
+            const section = place({tier: "section", gap, key: node.id, badge: "功能章节", expandable: true,
+                title: [node.number, node.title].filter(Boolean).join(" "), count: gap ? statusLabel(gap) : items.length + " 需求",
+                location: {...source, requirementId: gap ? undefined : items[0]?.id}}, own);
             children.push(section);
+            if (notice) edges.push({from: section, to: notice, secondary: true});
             for (const item of visible) {
                 const to = placed.get(item.id)!;
                 edges.push({from: section, to, secondary: to.location.sourceNodeId !== node.id});
@@ -98,9 +106,11 @@ export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded
     return {boxes, edges, height: cursor + 24};
 }
 
-export function TraceTopology({documents, requirements, links, cases = emptyCases, onOpen}: GraphInput & {cases?: ReturnType<typeof indexCases>; onOpen: (target: Location) => void}) {
+export function TraceTopology({coverageIndex, uncovered = 0, documents, requirements, links, cases = emptyCases, onOpen}: GraphInput & {coverageIndex?: Map<string, Chapter>; uncovered?: number; cases?: ReturnType<typeof indexCases>; onOpen: (target: Location) => void}) {
     const navigation = useContext(MatrixNavigation);
-    const graph = useMemo(() => buildTopology({documents, requirements, links}), [documents, requirements, links]);
+    const [showGaps, setShowGaps] = useState(false);
+    const graph = useMemo(() => buildTopology({documents, requirements, links}, showGaps ? coverageIndex : undefined),
+        [documents, requirements, links, showGaps, coverageIndex]);
     const [overrides, setOverrides] = useState<Map<string, boolean>>(new Map());
     const [zoom, setZoom] = useState(100);
     const [hover, setHover] = useState<string>();
@@ -111,6 +121,7 @@ export function TraceTopology({documents, requirements, links, cases = emptyCase
         return keys;
     }, [graph, overrides, cases.byNode]);
     const layout = useMemo(() => layoutTopology(graph, expanded, cases.byNode), [graph, expanded, cases.byNode]);
+    const unavailable = showGaps ? uncovered - graph.sections.filter(section => section.gap).length : 0;
     const highlight = new Set<string>();
     if (hover) {
         highlight.add(hover);
@@ -146,6 +157,8 @@ export function TraceTopology({documents, requirements, links, cases = emptyCase
                 <span><ExperimentOutlined/> 测试用例 ({cases.count})</span>
             </div>
             <div className="trace-actions">
+                <Checkbox checked={showGaps} onChange={event => setShowGaps(event.target.checked)}>显示未覆盖章节({uncovered})</Checkbox>
+                {unavailable > 0 && <small className="cov-uncovered">{unavailable} 个章节暂不可定位，请查看覆盖分析</small>}
                 <Button size="small" icon={<FullscreenOutlined/>} onClick={() => expandSections(true)}>全部展开</Button>
                 <Button size="small" icon={<FullscreenExitOutlined/>} onClick={() => expandSections(false)}>收起至章节</Button>
                 <div className="trace-zoom">
@@ -169,7 +182,7 @@ export function TraceTopology({documents, requirements, links, cases = emptyCase
                             const mid = (x + end) / 2;
                             const active = highlight.has(from.key) && highlight.has(to.key);
                             return <path key={from.key + "/" + to.key} d={`M${x},${from.y} C${mid},${from.y} ${mid},${to.y} ${end},${to.y}`}
-                                stroke={to.tier === "testcase" ? (active ? "#059669" : "#6ee7b7") : active ? "#2563eb" : secondary ? "#a5b4fc" : "#b8c5d8"}
+                                stroke={to.gap && to.tier === "requirement" ? (to.gap.status === "partial" ? "#60a5fa" : "#f59e0b") : to.tier === "testcase" ? (active ? "#059669" : "#6ee7b7") : active ? "#2563eb" : secondary ? "#a5b4fc" : "#b8c5d8"}
                                 strokeWidth={active ? 2.3 : 1.5} strokeDasharray={secondary ? "5 4" : undefined}
                                 opacity={hover && !active ? .15 : 1}/>;
                         })}
@@ -183,7 +196,7 @@ export function TraceTopology({documents, requirements, links, cases = emptyCase
                         </>;
                         const open = expanded.has(box.key);
                         const active = highlight.has(box.key);
-                        return <div key={box.key} className={"trace-card trace-" + box.tier + (active ? " is-lit" : "")}
+                        return <div key={box.key} className={"trace-card trace-" + box.tier + (box.gap ? " cov-" + box.gap.status : "") + (active ? " is-lit" : "")}
                             style={{left: col.x, top: box.y - col.height / 2, width: col.width, height: col.height,
                                 opacity: hover && !active ? .3 : 1}}
                             onMouseEnter={() => setHover(box.key)} onMouseLeave={() => setHover(undefined)}>
@@ -191,7 +204,7 @@ export function TraceTopology({documents, requirements, links, cases = emptyCase
                                 ? <button type="button" className="trace-body" title={caseTitle(test)}
                                     onClick={() => navigation.openCase(test.caseId)}>{testBody}</button>
                                 : <div className="trace-body" title={caseTitle(test)}>{testBody}</div>)
-                                : <button className="trace-body" title={box.title} onClick={() => {setHover(undefined); onOpen(box.location)}}>
+                                : <button className="trace-body" title={box.gap?.status === "partial" ? box.title + " · " + partialHint : box.title} onClick={() => {setHover(undefined); onOpen(box.location)}}>
                                 <span><em>{box.badge}</em>{box.count}</span><strong>{box.title}</strong>
                             </button>}
                             {box.expandable &&
