@@ -3955,7 +3955,8 @@ a.header-brand:is(:link, :visited, :hover, :active) {
 }
 .trace-requirement.is-lit strong { color: #1d4ed8; }
 .workbench-summary-copy { flex-wrap: wrap; }
-.tc-feedback { color: #92400e; font-size: 12px; }
+.tc-feedback { color: #b91c1c; font-size: 12px; }
+.tc-feedback.is-warning { color: #b45309; }
 .tc-label, .tc-chip {
     display: inline-flex;
     align-items: center;

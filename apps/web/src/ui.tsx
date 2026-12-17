@@ -1,3 +1,4 @@
+import {dynamicTraceFeedback} from "./dynamicTraceFeedback";
 import {CaseContext, indexCases, type CaseMapping} from "./DynamicCases";
 import {TraceTopology} from "./TraceTopology";
 import { groupConsecutiveCoverageIds } from "./coverageIds";
@@ -1111,7 +1112,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     });
     const cases = useMemo(() => indexCases(dynamic.isError ? [] : dynamic.data ?? [], requirementItems),
         [dynamic.data, dynamic.isError, requirementItems]);
-    const unpublished = dynamic.error instanceof ApiError && dynamic.error.details?.error_code === "MATRIX_DESIGN_NOT_PUBLISHED";
+    const feedback = dynamic.isError ? dynamicTraceFeedback(dynamic.error) : undefined;
     const workbenchRequirementIds = useMemo(() => new Set(requirementItems.map(item => item.id)), [requirementItems]);
     const coverage = data.data ? `${data.data.requirementCoverage}%` : "—";
     const selectedSourceText = sourceSectionText?.documentId === documentId ? sourceSectionText?.sections : undefined;
@@ -1766,9 +1767,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         <div className="workbench-summary">
             <div className="workbench-summary-copy"><strong>原始输入与测试需求双向追溯对比</strong>
                 <span>测试需求 <b>{requirementItems.length}</b> 项 · 关联动态用例 <b className="workbench-green">{dynamic.isFetching ? "…" : dynamic.isError ? "—" : cases.count}</b> 个</span>
-                {dynamic.isError && <span role="status" className="tc-feedback">
-                    {unpublished ? "该策划轮次尚无已发布用例" : "动态用例加载失败"}
-                    <Button type="link" size="small" onClick={() => dynamic.refetch()}>{unpublished ? "刷新" : "重试"}</Button>
+                {feedback && <span role="status" className={feedback.warning ? "tc-feedback is-warning" : "tc-feedback"}>
+                    {feedback.message}
+                    <Button type="link" size="small" loading={dynamic.isFetching} onClick={() => dynamic.refetch()}>{feedback.action}</Button>
                 </span>}
             </div>
             <div className="workbench-summary-actions">

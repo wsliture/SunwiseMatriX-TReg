@@ -52,6 +52,17 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, {"message": "需要 projectId 和 planningRunId 字符串"})
         mode = self.server.mode
+        if mode == "bad-request":
+            return self.reply(400, {"message": "模拟参数错误"})
+        if mode == "unbound":
+            return self.reply(404, {"statusCode": 404, "error_code": "MATRIX_PROJECT_UNBOUND",
+                                    "message": "项目未绑定"})
+        if mode == "not-found":
+            return self.reply(404, {"error_code": "NOT_FOUND", "message": "资源不存在"})
+        if mode == "conflict":
+            return self.reply(409, {"message": "模拟数据不一致"})
+        if mode == "invalid":
+            return self.reply(200, {"result": self.server.rows})
         if mode == "unpublished":
             return self.reply(404, {"statusCode": 404, "error_code": "MATRIX_DESIGN_NOT_PUBLISHED",
                                     "message": "该测试策划轮次尚无成功发布的动态测试用例"})
@@ -67,7 +78,10 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18081)
     parser.add_argument("--prefix", default="TR-JK")
-    parser.add_argument("--mode", choices=["normal", "unpublished", "empty", "error", "timeout"], default="normal")
+    parser.add_argument("--mode", default="normal", choices=[
+        "normal", "empty", "bad-request", "unbound", "unpublished", "not-found",
+        "conflict", "error", "timeout", "invalid"
+    ])
     args = parser.parse_args()
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.rows = mappings(args.prefix)
