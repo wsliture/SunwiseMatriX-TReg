@@ -1,6 +1,7 @@
+import {analyzeCases, CaseCoverageButton, CaseDirectory} from "./CaseCoverage";
 import {CoverageButton, CoverageFilter, type Filter, filterTree, indexCoverage, partialHint, symbols} from "./Coverage";
 import {dynamicTraceFeedback} from "./dynamicTraceFeedback";
-import {CaseContext, indexCases, type CaseMapping} from "./DynamicCases";
+import {CaseContext, indexCases, type CaseResponse} from "./DynamicCases";
 import {TraceTopology} from "./TraceTopology";
 import { groupConsecutiveCoverageIds } from "./coverageIds";
 import {MatrixIframeReview} from "./MatrixIframeReview";
@@ -840,7 +841,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     const [sourceNavigationKey, setSourceNavigationKey] = useState(0);
     const request = useContext(MatrixNavigation)?.request;
     const startedRequest = useRef<RequirementRequest>(undefined);
-    const [requirementNavigation, setRequirementNavigation] = useState<{targetId: string; key: number; request?: RequirementRequest}>();
+    const [requirementNavigation, setRequirementNavigation] = useState<{targetId: string; key: number; request?: RequirementRequest; coverage?: boolean}>();
     const requirementDocumentRef = useRef<HTMLElement>(null);
     const [reviewCenterOpen, setReviewCenterOpen] = useState(false);
     const [requirementsDownloadUnavailable, setRequirementsDownloadUnavailable] = useState(false);
@@ -1010,6 +1011,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             void qc.invalidateQueries({queryKey: ["project", id]});
             void qc.invalidateQueries({queryKey: ["requirement-revisions", id]});
             void qc.invalidateQueries({queryKey: ["trace-links", id]});
+            void qc.invalidateQueries({queryKey: ["dynamic-test-traceability", id]});
             setPublicationSucceeded(true)
         } else if (editRun.data?.status === "CANCELLED" && editRun.data?.currentStage === "discarded") {
             stopEditActivity(); clearEditingDraft(); setSubmissionLocked(false); setDocumentEditing(false);
@@ -1107,12 +1109,18 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     }, [chapters, requirements]);
     const dynamic = useQuery({
         queryKey: ["dynamic-test-traceability", id, matrixRun?.runId ?? data.data?.generation?.runId, Boolean(matrixRun)],
-        queryFn: ({signal}) => api<CaseMapping>(pageHref(`/projects/${encodeURIComponent(id)}/dynamic-test-traceability`,
-            {runId: matrixRun?.runId}), {signal}),
+        queryFn: ({signal}) => api<CaseResponse>(pageHref(`/projects/${encodeURIComponent(id)}/dynamic-test-traceability`,
+            {runId: matrixRun?.runId, includeAvailability: "true"}), {signal}),
         enabled: isMatrix, retry: false, refetchOnWindowFocus: false, gcTime: 0
     });
-    const cases = useMemo(() => indexCases(dynamic.isError ? [] : dynamic.data ?? [], requirementItems),
-        [dynamic.data, dynamic.isError, requirementItems]);
+    const [panel, setPanel] = useState<"source" | "cases">();
+    const available = dynamic.isSuccess && !dynamic.isFetching && dynamic.data.availability === "available";
+    const cases = useMemo(() => indexCases(available ? dynamic.data.rows : [], requirementItems),
+        [available, dynamic.data, requirementItems]);
+    const analysis = useMemo(() => available ? analyzeCases(requirements, requirementItems, cases) : undefined,
+        [available, requirements, requirementItems, cases]);
+    const showCaseCoverage = isMatrix && (available || dynamic.isError || dynamic.isFetching);
+    useEffect(() => setPanel(undefined), [id, matrixRun?.runId]);
     const feedback = dynamic.isError ? dynamicTraceFeedback(dynamic.error) : undefined;
     const workbenchRequirementIds = useMemo(() => new Set(requirementItems.map(item => item.id)), [requirementItems]);
     const coverageIndex = useMemo(() => indexCoverage(data.data), [data.data?.documents, data.data?.requirementCoverageDetails]);
@@ -1228,12 +1236,12 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         cancelDirectoryClose(sourceCloseTimer);
         cancelDirectoryClose(requirementCloseTimer)
     }, []);
-    const gotoRequirement = (targetId: string, request?: RequirementRequest) => {
+    const gotoRequirement = (targetId: string, request?: RequirementRequest, keepDirectory = false, coverage = false) => {
             setTracePopoverNodeId(undefined);
             setSourceDirectoryOpen(false);
-            setRequirementDirectoryOpen(false);
+            if (!keepDirectory) setRequirementDirectoryOpen(false);
             setRequirement(targetId);
-            setRequirementNavigation(current => ({targetId, request, key: (current?.key || 0) + 1}))
+            setRequirementNavigation(current => ({targetId, request, coverage, key: (current?.key || 0) + 1}))
         },
         gotoSource = (link: TraceLink) => {
             setRequirementDirectoryOpen(false);
@@ -1303,7 +1311,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         };
         firstFrame = requestAnimationFrame(() => {
             secondFrame = requestAnimationFrame(() => {
-                if (!scroll(pending ? "instant" : "smooth")) return;
+                if (!scroll(pending || requirementNavigation.coverage ? "instant" : "smooth")) return;
                 pending?.complete();
                 const documentRoot = pane.querySelector<HTMLElement>(".phase2-document");
                 if (documentRoot && typeof ResizeObserver !== "undefined") {
@@ -1444,6 +1452,14 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             return false
         };
     useProjectPageTitle(data.data?.project.name, "测试需求工作台");
+    useEffect(() => {
+        if (!requirementNavigation?.coverage) return;
+        const element = requirementDocumentRef.current?.ownerDocument.getElementById("requirement-" + requirementNavigation.targetId);
+        element?.classList.add("case-location");
+        const clear = () => element?.classList.remove("case-location");
+        const timer = setTimeout(clear, 2600);
+        return () => {clearTimeout(timer); clear()};
+    }, [requirementNavigation]);
     if (data.isLoading) return <Spin fullscreen/>;
     if (data.error) return <Shell backTo={`/projects/${id}`}><Alert type="error" message="评审数据加载失败"
                                                                     description={data.error.message}/></Shell>;
@@ -1491,15 +1507,24 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             const target = linked.find(link => workbenchRequirementIds.has(link.targetNodeId))?.targetNodeId ?? linked[0]?.targetNodeId;
             navigate(target ? currentReviewHref({documentId, sourceNodeId: nodeId, requirementId: target, chapter: undefined}) : sourceHref(documentId, nodeId))
         }}/></main>;
+    function locateCaseRequirement(targetId: string, keepDirectory = false) {
+        setTopologyOpen(false);
+        if (mainSizes?.some(size => parseFloat(String(size)) === 0)) setMainSizes(defaultMainSizes);
+        restoredRequirement.current = JSON.stringify([id, targetId, null, targetId]);
+        gotoRequirement(targetId, undefined, keepDirectory, true);
+        navigate(requirementHref(targetId));
+    }
     const requirementDirectory = <aside className="tree-pane review-tree-pane"><Typography.Title
-        level={5}>测试需求目录</Typography.Title><Tree blockNode showLine treeData={requirementTree}
+        level={5}>测试需求目录</Typography.Title>
+        {analysis?.total ? <CaseDirectory analysis={analysis} active={selectedRequirement?.id}
+            locate={target => locateCaseRequirement(target, true)}/> : <Tree blockNode showLine treeData={requirementTree}
                                                        selectedKeys={selectedRequirement ? [selectedRequirement.id] : []}
                                                        defaultExpandAll
-                                                       onSelect={keys => { if (keys[0]) { gotoRequirement(String(keys[0])); navigate(requirementHref(String(keys[0]))) } }}/>{generationTail}
+                                                       onSelect={keys => { if (keys[0]) { gotoRequirement(String(keys[0])); navigate(requirementHref(String(keys[0]))) } }}/>} {generationTail}
     </aside>;
     const requirementDocument = <main ref={requirementDocumentRef} className="document requirement-pane review-document-pane"
         onChangeCapture={documentEditing ? recordEditActivity : undefined}
-        onBlurCapture={documentEditing ? stopEditActivity : undefined}><CaseContext.Provider value={cases.byNode}><Phase2DocumentRenderer
+        onBlurCapture={documentEditing ? stopEditActivity : undefined}><CaseContext.Provider value={analysis?.byNode ?? cases.byNode}><Phase2DocumentRenderer
         chapters={chapters} links={data.data?.links || []} hideTitle={embedded} workbenchRequirementIds={workbenchRequirementIds}
         activeId={selectedRequirement?.id} sourceHref={link => sourceHref(link.sourceNode.document?.id, link.sourceNodeId)} onSource={gotoSource} onEvaluate={isMatrix ? undefined : openEvaluation} evaluationDisabled={generationActive}
         renderCoverageCell={(row, column, value) => {
@@ -1808,7 +1833,10 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                         <CheckCircleFilled/>修改已发布
                     </span>}
 
-                <CoverageButton data={data.data} index={coverageIndex} locate={locateChapter}/>
+                <CoverageButton open={panel === "source"} setOpen={open => setPanel(open ? "source" : undefined)} data={data.data} index={coverageIndex} locate={locateChapter}/>
+                {showCaseCoverage && <CaseCoverageButton analysis={analysis} loading={dynamic.isFetching}
+                    open={panel === "cases"} setOpen={open => setPanel(open ? "cases" : undefined)}
+                    locate={locateCaseRequirement}/>}
                 <div className="workbench-view"><Button icon={<LayoutOutlined/>} type="text" aria-pressed={!topologyOpen} onClick={() => setTopologyOpen(false)}>双栏对照</Button>
                     <Button icon={<ApartmentOutlined/>} type="text" aria-pressed={topologyOpen}
                         disabled={documentEditing || interactionLocked}
@@ -1817,8 +1845,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             </div>
         </div>
         {topologyVisited && data.data && <div className="trace-container" hidden={!topologyOpen}>
-            <TraceTopology coverageIndex={coverageIndex} uncovered={data.data.requirementCoverageDetails?.uncovered} cases={cases} key={id} documents={data.data.documents} requirements={requirementItems} links={data.data.links}
-                onOpen={({documentId: docId, sourceNodeId, requirementId}) => {
+            <TraceTopology missing={analysis?.total ? analysis.missing : undefined} coverageIndex={coverageIndex} uncovered={data.data.requirementCoverageDetails?.uncovered} cases={cases} key={id} documents={data.data.documents} requirements={requirementItems} links={data.data.links}
+                onOpen={({documentId: docId, sourceNodeId, requirementId, caseGap}) => {
+                    if (caseGap && requirementId) return locateCaseRequirement(requirementId);
                     if (docId && sourceNodeId && !requirementId && coverageIndex.get(sourceNodeId)?.covered === false) {
                         locateChapter(docId, sourceNodeId);
                         return;

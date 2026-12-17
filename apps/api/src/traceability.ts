@@ -12,8 +12,8 @@ export class TraceabilityService {
     constructor(private db: PrismaService) {
     }
 
-    dynamicCases(projectId: string, runId?: string) {
-        return dynamicTrace(this.db, projectId, runId);
+    dynamicCases(projectId: string, runId?: string, includeAvailability = false) {
+        return dynamicTrace(this.db, projectId, runId, includeAvailability);
     }
 
     async reviewData(projectId: string, runId?: string) {
@@ -90,8 +90,9 @@ export class TraceabilityController {
     @MatrixProjectAccess("projectId")
     @Get("dynamic-test-traceability")
     @Header("Cache-Control", "no-store")
-    dynamicCases(@Param("projectId") projectId: string, @Query("runId") runId?: string) {
-        return this.traceability.dynamicCases(projectId, runId);
+    dynamicCases(@Param("projectId") projectId: string, @Query("runId") runId?: string,
+                 @Query("includeAvailability") includeAvailability?: string) {
+        return this.traceability.dynamicCases(projectId, runId, includeAvailability === "true");
     }
 
     @MatrixProjectAccess("projectId")

@@ -53,9 +53,9 @@ export function filterTree(nodes: DocumentNode[], index: Map<string, Chapter>, f
     return nodes.filter(node => visible.has(node.id));
 }
 
-export function CoverageFilter({filter, search, setFilter, setSearch, items, directory = false}: {
+export function CoverageFilter({filter, search, setFilter, setSearch, items, directory = false, placeholder = "搜索章节编号或名称"}: {
     filter: Filter; search: string; setFilter: (value: Filter) => void; setSearch: (value: string) => void;
-    items: CoverageItem[]; directory?: boolean;
+    items: {covered: boolean}[]; directory?: boolean; placeholder?: string;
 }) {
     const covered = items.filter(item => item.covered).length;
     const all = {label: directory ? "全部" : "全部 " + items.length, value: "all"};
@@ -64,15 +64,16 @@ export function CoverageFilter({filter, search, setFilter, setSearch, items, dir
     return <div className="coverage-filter">
         <Segmented block size={directory ? "small" : "middle"} value={filter}
             onChange={value => setFilter(value as Filter)} options={directory ? [all, ...options] : [...options, all]}/>
-        <Input allowClear prefix={<SearchOutlined/>} placeholder="搜索章节编号或名称" value={search}
+        <Input allowClear prefix={<SearchOutlined/>} placeholder={placeholder} value={search}
             onChange={event => setSearch(event.target.value)}/>
     </div>;
 }
 
-export function CoverageButton({data, index, locate}: {
+export function CoverageButton({data, index, locate, open, setOpen}: {
+    open: boolean; setOpen: (value: boolean) => void;
     data?: ReviewData; index: Map<string, Chapter>; locate: (doc: string, node: string) => void;
 }) {
-    const [open, setOpen] = useState(false);
+
     const [filter, setFilter] = useState<Filter>("uncovered");
     const [search, setSearch] = useState("");
     const {total, covered, uncovered, items} = data?.requirementCoverageDetails ??
@@ -120,7 +121,7 @@ export function CoverageButton({data, index, locate}: {
         onOpenChange={next => {if (next) {setSearch(""); setFilter("uncovered")} setOpen(next)}}>
         <button className="workbench-coverage" aria-expanded={open}>
             <Progress type="circle" size={16} strokeWidth={16} percent={rate} showInfo={false} strokeColor="#059669"/>
-            <span>需求覆盖率<b className="workbench-green">{total || (data && !data.requirementCoverageDetails) ? rate + "%" : "—"}{total ? "（" + covered + "/" + total + "）" : ""}</b></span>
+            <span>需求覆盖率<b className="workbench-green">{total || (data && !data.requirementCoverageDetails) ? rate + "%" : "—"}{total > 0 && <span className="coverage-fraction">（{covered}/{total}）</span>}</b></span>
             <DownOutlined rotate={open ? 180 : 0}/>
         </button>
     </Popover>;

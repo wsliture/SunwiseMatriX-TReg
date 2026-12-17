@@ -8,17 +8,17 @@ import {ApartmentOutlined, BookOutlined, ExperimentOutlined, FileTextOutlined, F
 import {Button, Checkbox, Empty} from "antd";
 import type {ReviewData, RequirementNode} from "./api";
 
-type Location = {documentId?: string; sourceNodeId?: string; requirementId?: string};
+type Location = {caseGap?: boolean; documentId?: string; sourceNodeId?: string; requirementId?: string};
 type GraphInput = Pick<ReviewData, "documents" | "links" | "requirements">;
 type Tier = "document" | "section" | "requirement" | "testcase";
-const emptyCases = {count: 0, byNode: new Map<string, DynamicCase[]>()};
+const emptyCases = {unmatched: [], count: 0, byNode: new Map<string, DynamicCase[]>()};
 const columns = {
     document: {x: 28, width: 224, height: 68, label: "① 需求规格文档"},
     section: {x: 316, width: 248, height: 60, label: "② 需求规格功能章节"},
     requirement: {x: 632, width: 266, height: 64, label: "③ 测试需求"},
     testcase: {x: 964, width: 264, height: 58, label: "④ 测试用例"}
 };
-type Card = {gap?: Chapter; test?: DynamicCase; key: string; tier: Tier; title: string; badge: string; count?: string; expandable?: boolean; location: Location};
+type Card = {caseGap?: boolean; gap?: Chapter; test?: DynamicCase; key: string; tier: Tier; title: string; badge: string; count?: string; expandable?: boolean; location: Location};
 type Box = Card & {y: number};
 type Edge = {from: Box; to: Box; secondary: boolean};
 
@@ -51,7 +51,7 @@ export function buildTopology({documents, requirements, links}: GraphInput, gaps
     return {roots, sections, defaults, unlinked: requirements.filter(item => !linked.has(item.id))};
 }
 
-export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded: Set<string>, byNode = emptyCases.byNode) {
+export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded: Set<string>, byNode = emptyCases.byNode, missing?: Set<string>) {
     const boxes: Box[] = [];
     const edges: Edge[] = [];
     const placed = new Map<string, Box>();
@@ -70,9 +70,14 @@ export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded
             key: JSON.stringify([item.id, test.caseId]), tier: "testcase", test,
             title: test.caseName, badge: test.caseId, location: {requirementId: item.id}
         })) : [];
-        const box = place({tier: "requirement", expandable: tests.length > 0, key: item.id, title: item.title, badge: item.businessId,
-            count: source ? undefined : "未关联章节", location: {...source, requirementId: item.id}}, children);
-        children.forEach(to => edges.push({from: box, to, secondary: false}));
+        const caseGap = missing?.has(item.id);
+        if (caseGap && expanded.has(item.id)) children.push(place({
+            key: "missing-case:" + item.id, tier: "testcase", caseGap, badge: "⚠ 未覆盖",
+            title: "尚未关联动态测试用例", location: {caseGap, requirementId: item.id}
+        }));
+        const box = place({tier: "requirement", caseGap, expandable: caseGap || tests.length > 0, key: item.id, title: item.title, badge: item.businessId,
+            count: caseGap ? "⚠ 未覆盖用例" : source ? undefined : "未关联章节", location: {...source, requirementId: item.id}}, children);
+        children.forEach(to => edges.push({from: box, to, secondary: !!caseGap}));
         placed.set(item.id, box);
         return box;
     }
@@ -106,8 +111,10 @@ export function layoutTopology(graph: ReturnType<typeof buildTopology>, expanded
     return {boxes, edges, height: cursor + 24};
 }
 
-export function TraceTopology({coverageIndex, uncovered = 0, documents, requirements, links, cases = emptyCases, onOpen}: GraphInput & {coverageIndex?: Map<string, Chapter>; uncovered?: number; cases?: ReturnType<typeof indexCases>; onOpen: (target: Location) => void}) {
+export function TraceTopology({missing, coverageIndex, uncovered = 0, documents, requirements, links, cases = emptyCases, onOpen}: GraphInput & {missing?: Set<string>; coverageIndex?: Map<string, Chapter>; uncovered?: number; cases?: ReturnType<typeof indexCases>; onOpen: (target: Location) => void}) {
     const navigation = useContext(MatrixNavigation);
+    const [showMissing, setShowMissing] = useState(false);
+    const gaps = showMissing ? missing : undefined;
     const [showGaps, setShowGaps] = useState(false);
     const graph = useMemo(() => buildTopology({documents, requirements, links}, showGaps ? coverageIndex : undefined),
         [documents, requirements, links, showGaps, coverageIndex]);
@@ -116,11 +123,11 @@ export function TraceTopology({coverageIndex, uncovered = 0, documents, requirem
     const [hover, setHover] = useState<string>();
     const expanded = useMemo(() => {
         const keys = new Set(graph.defaults);
-        cases.byNode.forEach((_, key) => keys.add(key));
+        requirements.forEach(item => keys.add(item.id));
         overrides.forEach((open, key) => open ? keys.add(key) : keys.delete(key));
         return keys;
-    }, [graph, overrides, cases.byNode]);
-    const layout = useMemo(() => layoutTopology(graph, expanded, cases.byNode), [graph, expanded, cases.byNode]);
+    }, [graph, overrides, requirements]);
+    const layout = useMemo(() => layoutTopology(graph, expanded, cases.byNode, gaps), [graph, expanded, cases.byNode, gaps]);
     const unavailable = showGaps ? uncovered - graph.sections.filter(section => section.gap).length : 0;
     const highlight = new Set<string>();
     if (hover) {
@@ -141,7 +148,7 @@ export function TraceTopology({coverageIndex, uncovered = 0, documents, requirem
         const next = new Map<string, boolean>();
         graph.roots.forEach(({doc}) => next.set(doc.id, true));
         graph.sections.forEach(({node}) => next.set(node.id, open));
-        cases.byNode.forEach((_, key) => next.set(key, open));
+        requirements.forEach(item => next.set(item.id, open));
         next.set("unlinked", open);
         setOverrides(next);
     }
@@ -158,6 +165,8 @@ export function TraceTopology({coverageIndex, uncovered = 0, documents, requirem
             </div>
             <div className="trace-actions">
                 <Checkbox checked={showGaps} onChange={event => setShowGaps(event.target.checked)}>显示未覆盖章节({uncovered})</Checkbox>
+                {missing && <Checkbox checked={showMissing} onChange={event => setShowMissing(event.target.checked)}>
+                    显示未覆盖需求({missing.size})</Checkbox>}
                 {unavailable > 0 && <small className="cov-uncovered">{unavailable} 个章节暂不可定位，请查看覆盖分析</small>}
                 <Button size="small" icon={<FullscreenOutlined/>} onClick={() => expandSections(true)}>全部展开</Button>
                 <Button size="small" icon={<FullscreenExitOutlined/>} onClick={() => expandSections(false)}>收起至章节</Button>
@@ -182,7 +191,7 @@ export function TraceTopology({coverageIndex, uncovered = 0, documents, requirem
                             const mid = (x + end) / 2;
                             const active = highlight.has(from.key) && highlight.has(to.key);
                             return <path key={from.key + "/" + to.key} d={`M${x},${from.y} C${mid},${from.y} ${mid},${to.y} ${end},${to.y}`}
-                                stroke={to.gap && to.tier === "requirement" ? (to.gap.status === "partial" ? "#60a5fa" : "#f59e0b") : to.tier === "testcase" ? (active ? "#059669" : "#6ee7b7") : active ? "#2563eb" : secondary ? "#a5b4fc" : "#b8c5d8"}
+                                stroke={to.caseGap && to.tier === "testcase" ? "#f59e0b" : to.gap && to.tier === "requirement" ? (to.gap.status === "partial" ? "#60a5fa" : "#f59e0b") : to.tier === "testcase" ? (active ? "#059669" : "#6ee7b7") : active ? "#2563eb" : secondary ? "#a5b4fc" : "#b8c5d8"}
                                 strokeWidth={active ? 2.3 : 1.5} strokeDasharray={secondary ? "5 4" : undefined}
                                 opacity={hover && !active ? .15 : 1}/>;
                         })}
@@ -196,7 +205,7 @@ export function TraceTopology({coverageIndex, uncovered = 0, documents, requirem
                         </>;
                         const open = expanded.has(box.key);
                         const active = highlight.has(box.key);
-                        return <div key={box.key} className={"trace-card trace-" + box.tier + (box.gap ? " cov-" + box.gap.status : "") + (active ? " is-lit" : "")}
+                        return <div key={box.key} className={"trace-card trace-" + box.tier + (box.caseGap ? " case-gap" : "") + (box.gap ? " cov-" + box.gap.status : "") + (active ? " is-lit" : "")}
                             style={{left: col.x, top: box.y - col.height / 2, width: col.width, height: col.height,
                                 opacity: hover && !active ? .3 : 1}}
                             onMouseEnter={() => setHover(box.key)} onMouseLeave={() => setHover(undefined)}>

@@ -22,21 +22,23 @@ function invalidParameters() {
     return failure(400, "TC_BAD_REQUEST", "请求参数有误，请检查项目 ID 和策划轮次 ID");
 }
 
-export async function dynamicTrace(db: PrismaService, projectId: string, runId?: string) {
+export async function dynamicTrace(db: PrismaService, projectId: string, runId?: string, includeAvailability = false) {
+    const result = (availability: "available" | "unconfigured" | "unmapped", rows: unknown[] = []) =>
+        includeAvailability ? {availability, rows} : rows;
     if (runId !== undefined && (!text(runId) || runId.includes("\0"))) throw invalidParameters();
     const setting = await db.systemSetting.findUnique({where: {key: "dynamicTestBase"}});
-    if (!setting?.value) return [];
+    if (!setting?.value) return result("unconfigured");
     const mappings = await db.matrixPlanningRun.findMany({
         where: {projectId, toolId: "planning", phase2RunId: runId},
         select: {phase2RunId: true, externalProjectId: true, runId: true}
     });
-    if (!mappings.length) return [];
+    if (!mappings.length) return result("unmapped");
     const latest = await db.phase2Run.findFirst({
         where: {projectId, project: {source: "MATRIX"}, id: {in: mappings.map(m => m.phase2RunId)}},
         orderBy: [{createdAt: "desc"}, {id: "desc"}], select: {id: true}
     });
     const mapping = mappings.find(m => m.phase2RunId === latest?.id);
-    if (!mapping) return [];
+    if (!mapping) return result("unmapped");
     const signal = AbortSignal.timeout(10000);
     let response: Response;
     try {
@@ -52,7 +54,7 @@ export async function dynamicTrace(db: PrismaService, projectId: string, runId?:
         const body = await response.json().catch(() => null);
         if (signal.aborted) throw failure(504, "TC_TIMEOUT", "动态测试服务请求超时，请稍后重试");
         if (response.status === 200) {
-            if (Array.isArray(body) && body.every(validMapping)) return body;
+            if (Array.isArray(body) && body.every(validMapping)) return result("available", body);
             throw failure(502, "TC_INVALID_RESPONSE", "动态测试服务返回的数据格式异常");
         }
         const code = body?.error_code;

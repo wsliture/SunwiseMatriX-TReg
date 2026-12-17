@@ -4029,7 +4029,7 @@ button.workbench-coverage:hover, button.workbench-coverage[aria-expanded=true] {
 .coverage-filter { display: grid; gap: 8px; margin-bottom: 10px; }
 .coverage-list { max-height: min(38dvh, 340px); overflow: auto; border-block: 1px solid #e2e8f0; margin-bottom: 8px; }
 .coverage-list summary { cursor: pointer; padding: 8px; font-weight: 600; background: #f8fafc; overflow-wrap: anywhere; }
-.coverage-list button {
+.coverage-list :where(button:not(.tc-chip,.ant-btn)) {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -4043,9 +4043,9 @@ button.workbench-coverage:hover, button.workbench-coverage[aria-expanded=true] {
     cursor: pointer;
     overflow-wrap: anywhere;
 }
-.coverage-list button:hover { background: #eff6ff; }
-.coverage-list button small { margin-left: auto; white-space: nowrap; color: #2563eb; }
-.coverage-list button:disabled, .coverage-list button:disabled small { color: #64748b; cursor: default; }
+.coverage-list :where(button:not(.tc-chip,.ant-btn)):hover { background: #eff6ff; }
+.coverage-list :where(button:not(.tc-chip,.ant-btn)) small { margin-left: auto; white-space: nowrap; color: #2563eb; }
+.coverage-list :where(button:not(.tc-chip,.ant-btn)):disabled, .coverage-list :where(button:not(.tc-chip,.ant-btn)):disabled small { color: #64748b; cursor: default; }
 .coverage-panel > small { color: #64748b; }
 .review-shell .source-reader-heading .cov-uncovered, .trace-card.cov-uncovered {
     background: #fff7ed; border-color: #fdba74; color: #b45309;
@@ -4055,3 +4055,30 @@ button.workbench-coverage:hover, button.workbench-coverage[aria-expanded=true] {
 }
 .trace-card:is(.cov-partial,.cov-uncovered) .trace-body :is(span,em,strong) { color: inherit; }
 .trace-card:is(.cov-partial,.cov-uncovered) .trace-body { color: inherit; }
+
+@media (max-width: 1320px) {
+    .workbench-coverage .coverage-fraction { display: none; }
+}
+.case-entry { border-bottom: 1px solid #f1f5f9; }
+.case-entry > button > span { flex: 1; min-width: 0; }
+.case-entry > button > span > span {
+    display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #64748b;
+}
+.case-entry em { font-size: 12px; font-style: normal; white-space: nowrap; }
+.case-entry-links { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 10px 10px 32px; }
+.case-entry-links button.tc-chip:hover { border-color: currentColor; }
+.case-ratio { margin-left: 8px; font-size: 12px; white-space: nowrap; }
+.coverage-list summary .case-ratio { float: right; }
+.tc-chip.tc-missing, .trace-card.trace-testcase.case-gap, .trace-testcase.case-gap .trace-body em {
+    color: #b45309; background: #fff7ed; border-color: #fdba74;
+}
+.trace-card.trace-testcase.case-gap { border-style: dashed; }
+.trace-card.trace-testcase.case-gap.is-lit { box-shadow: 0 0 0 2px #fb923c; }
+.trace-card.case-gap .trace-body > span, .trace-testcase.case-gap .trace-body strong { color: #b45309; }
+
+/* Resolve the actual target row before scrolling past deferred DOCX chapters. */
+.phase2-chapter:has(.phase2-target-highlight) { content-visibility: visible; }
+.review-shell .phase2-target-highlight.case-location {
+    background: #ffedd5 !important;
+    outline: 2px solid #fb923c;
+}

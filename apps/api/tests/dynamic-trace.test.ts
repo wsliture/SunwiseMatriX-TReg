@@ -13,7 +13,7 @@ function fixture() {
     const run = vi.fn().mockResolvedValue({id: "b"});
     const db = {systemSetting: {findUnique: setting}, matrixPlanningRun: {findMany: mappings},
         phase2Run: {findFirst: run}} as unknown as PrismaService;
-    return {fetch, setting, mappings, run, query: (id?: string) => dynamicTrace(db, "local", id)};
+    return {fetch, setting, mappings, run, available: () => dynamicTrace(db, "local", undefined, true), query: (id?: string) => dynamicTrace(db, "local", id)};
 }
 
 it("posts the latest mapped Matrix identifiers and keeps the raw array", async () => {
@@ -81,4 +81,15 @@ it("separates invalid payloads, offline service and timeout", async () => {
     } finally {
         timeout.mockRestore();
     }
+});
+
+it("distinguishes an empty successful response from skipped lookups on opt-in", async () => {
+    const {setting, mappings, fetch, available} = fixture();
+    setting.mockResolvedValueOnce(null);
+    expect(await available()).toEqual({availability: "unconfigured", rows: []});
+    mappings.mockResolvedValueOnce([]);
+    expect(await available()).toEqual({availability: "unmapped", rows: []});
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValue(Response.json([]));
+    expect(await available()).toEqual({availability: "available", rows: []});
 });

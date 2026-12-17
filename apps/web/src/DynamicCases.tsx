@@ -11,6 +11,7 @@ const styles = {
 } as const;
 export type DynamicCase = {caseId: string; caseName: string; status: keyof typeof styles};
 export type CaseMapping = Record<string, DynamicCase[]>[];
+export type CaseResponse = {availability: "available" | "unconfigured" | "unmapped"; rows: CaseMapping};
 export const CaseContext = createContext(new Map<string, DynamicCase[]>());
 
 export function indexCases(rows: CaseMapping, requirements: {id: string; businessId: string}[]) {
@@ -30,7 +31,9 @@ export function indexCases(rows: CaseMapping, requirements: {id: string; busines
         const items = byBusiness.get(businessId);
         if (items?.size) byNode.set(id, [...items.values()]);
     }
-    return {count: all.size, byNode};
+    const ids = new Set(requirements.map(item => item.businessId));
+    const unmatched = [...byBusiness.keys()].filter(id => !ids.has(id));
+    return {count: all.size, byNode, unmatched};
 }
 
 export const caseTitle = (item: DynamicCase) => [item.caseId, item.caseName, item.status].join(" · ");
@@ -50,5 +53,7 @@ export function CaseBadge({item, statusOnly = false}: {item: DynamicCase; status
 
 export function CaseLinks({items}: {items: DynamicCase[]}) {
     return <><span className="tc-label"><ExperimentOutlined/>动态用例:</span>
+        {!items.length && <span className="tc-chip tc-missing" title="当前测试需求尚未关联任何已发布的动态测试用例">
+            <WarningOutlined/>未覆盖</span>}
         {items.map(item => <CaseBadge key={item.caseId} item={item}/>)}</>;
 }
