@@ -5,7 +5,7 @@ import {useContext, useMemo, useState} from "react";
 import {ApartmentOutlined, BookOutlined, ExperimentOutlined, FileTextOutlined, FullscreenExitOutlined,
     FullscreenOutlined, MinusOutlined, PlusOutlined, ReloadOutlined, UnorderedListOutlined,
     ZoomInOutlined, ZoomOutOutlined} from "@ant-design/icons";
-import {Button, Checkbox, Empty} from "antd";
+import {Button, Checkbox, Empty, Tooltip} from "antd";
 import type {ReviewData, RequirementNode} from "./api";
 
 type Location = {caseGap?: boolean; documentId?: string; sourceNodeId?: string; requirementId?: string};
@@ -164,9 +164,16 @@ export function TraceTopology({missing, coverageIndex, uncovered = 0, documents,
                 <span><ExperimentOutlined/> 测试用例 ({cases.count})</span>
             </div>
             <div className="trace-actions">
-                <Checkbox checked={showGaps} onChange={event => setShowGaps(event.target.checked)}>显示未覆盖章节({uncovered})</Checkbox>
-                {missing && <Checkbox checked={showMissing} onChange={event => setShowMissing(event.target.checked)}>
-                    显示未覆盖需求({missing.size})</Checkbox>}
+                <Tooltip title="显示原始需求规格中尚未直接关联测试需求的章节。">
+                    <Checkbox checked={showGaps} onChange={event => setShowGaps(event.target.checked)}>
+                        缺少测试需求的章节（{uncovered}）
+                    </Checkbox>
+                </Tooltip>
+                {missing && <Tooltip title="显示尚未关联任何动态测试用例的测试需求。">
+                    <Checkbox checked={showMissing} onChange={event => setShowMissing(event.target.checked)}>
+                        缺少测试用例的测试需求（{missing.size}）
+                    </Checkbox>
+                </Tooltip>}
                 {unavailable > 0 && <small className="cov-uncovered">{unavailable} 个章节暂不可定位，请查看覆盖分析</small>}
                 <Button size="small" icon={<FullscreenOutlined/>} onClick={() => expandSections(true)}>全部展开</Button>
                 <Button size="small" icon={<FullscreenExitOutlined/>} onClick={() => expandSections(false)}>收起至章节</Button>
