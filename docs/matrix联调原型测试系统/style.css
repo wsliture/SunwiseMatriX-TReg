@@ -1,5 +1,5 @@
 * { box-sizing: border-box; }
-body { display: flex; flex-direction: column; height: 100dvh; margin: 0; color: #18243b; background: #f2f6fa; font: 14px/1.5 system-ui, sans-serif; }
+body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; margin: 0; color: #18243b; background: #f2f6fa; font: 14px/1.5 system-ui, sans-serif; }
 header { background: white; padding: 14px 20px; border-bottom: 1px solid #dbe4ef; }
 h1 { font-size: 20px; margin: 0 0 10px; }
 h2 { font-size: 14px; margin: 0; }
@@ -24,6 +24,6 @@ li, #session { padding: 10px; margin-bottom: 8px; border: 1px solid #dbe4ef; bor
 pre { margin: 6px 0 0; white-space: pre-wrap; font: 12px/1.5 ui-monospace, monospace; }
 @media (max-width: 850px) {
   main { grid-template-columns: 1fr; height: auto; }
-  #preview { height: 70dvh; }
+  #preview { height: 70vh; height: 70dvh; }
   aside { border-left: 0; border-top: 1px solid #dbe4ef; }
 }

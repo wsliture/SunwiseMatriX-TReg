@@ -115,6 +115,7 @@ html, body, #root {
 
 .login {
     min-height: 100%;
+    min-height: 100vh;
     min-height: 100dvh;
     box-sizing: border-box;
     padding: 24px;
@@ -4011,11 +4012,19 @@ button.workbench-coverage {
 button.workbench-coverage:hover, button.workbench-coverage[aria-expanded=true] { border-color: #60a5fa; }
 .workbench-coverage .anticon { font-size: 11px; transition: transform .2s; }
 .coverage-panel {
-    width: min(474px, calc(100vw - 52px));
-    max-height: calc(100dvh - 112px);
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    width: 474px;
+    max-width: calc(100vw - 52px);
+    max-height: 600px;
+    /* Reserve the standalone header, toolbar and popover padding. */
+    max-height: calc(100vh - 152px);
+    max-height: calc(100dvh - 152px);
+    overflow-x: hidden;
+    overflow-y: auto;
     color: #334155;
 }
+.coverage-panel > :not(.coverage-list) { flex: none; }
 .coverage-panel header, .coverage-totals { display: flex; justify-content: space-between; margin-bottom: 8px; }
 .coverage-panel header { font-size: 16px; align-items: center; }
 .coverage-totals { padding: 8px; background: #f8fafc; border-radius: 6px; text-align: center; }
@@ -4027,7 +4036,22 @@ button.workbench-coverage:hover, button.workbench-coverage[aria-expanded=true] {
 .cov-outside { color: #94a3b8; }
 .source-tree-title b { margin-left: 6px; white-space: nowrap; }
 .coverage-filter { display: grid; gap: 8px; margin-bottom: 10px; }
-.coverage-list { max-height: min(38dvh, 340px); overflow: auto; border-block: 1px solid #e2e8f0; margin-bottom: 8px; }
+.coverage-list {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 340px;
+    max-height: min(38vh, 340px);
+    max-height: min(38dvh, 340px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    border-block: 1px solid #e2e8f0;
+    margin-bottom: 8px;
+}
+/* Keep the list usable when the controls alone fill a short iframe. */
+@media (max-height: 540px) {
+    .coverage-list { min-height: 88px; overscroll-behavior-y: auto; }
+}
 .coverage-list summary { cursor: pointer; padding: 8px; font-weight: 600; background: #f8fafc; overflow-wrap: anywhere; }
 .coverage-list :where(button:not(.tc-chip,.ant-btn)) {
     display: flex;
