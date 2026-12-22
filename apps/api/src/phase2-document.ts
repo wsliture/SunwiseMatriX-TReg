@@ -12,8 +12,11 @@ export type Phase2RequirementBinding = {
     interface_label?: string;
     related_description_options?: string[];
 };
-export type Phase2TextPart = {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding; placeholder?: string};
+export type Phase2TextPart = {flowDirection?: "输入流" | "输出流"} & (
+    {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding; placeholder?: string}
+);
 export type Phase2Block = {
+    softwareFunctions?: {items: string[]; binding?: Phase2EditBinding};
     emptyFlow?: boolean;
     hardwareCustom?: boolean;
     hardwareTables?: {key: string; tables: {id:string; title:string; columns:string[]; rows:string[][]}[]};
@@ -310,11 +313,13 @@ function chapter2(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
             {text: "，采用"}, editablePart(data.programming_language, rootBinding("programming_language", data.programming_language)),
             {text: developer ? `开发，研制单位为${developer}。` : "开发。"}
         ]),
-        paragraph("软件主要功能如下："),
-        ...list(data.subsystem_and_software_functions).map((item, index) => richParagraph([
-            {text: `${alpha(index)}. `}, editablePart(item, rootBinding(`subsystem_and_software_functions.${index}`, item, "list_item")),
-            {text: /[；。]$/.test(item) ? "" : "；"}
-        ])),
+        {type: "list",
+            itemBindings: list(data.subsystem_and_software_functions).map((item, index) =>
+                rootBinding("subsystem_and_software_functions." + index, item, "list_item")),
+            softwareFunctions: {
+            items: list(data.subsystem_and_software_functions),
+            binding: rootBinding("subsystem_and_software_functions", list(data.subsystem_and_software_functions), "list_item"),
+        }},
         heading("2.3 开发环境概述", 2),
         richParagraph([
             {text: platform ? "软件开发平台为" : ""},
@@ -468,16 +473,17 @@ function hardware(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
         const flowGroup = (flows: unknown, tables: Json[], label: string, field: string, tableField: string, selectionRole: "输入流" | "输出流") => {
             const indexed = Array.isArray(flows);
             const values = indexed ? flows.map(text) : [text(flows)];
-            const populated = values.some(Boolean);
-            if (!populated) {
+            const first = values.findIndex(Boolean);
+            if (first < 0) {
                 const part = editablePart("", itemBinding(indexed ? field + ".0" : field, "", "multiline"));
-                const block = richParagraph([{...part, placeholder: "添加" + selectionRole + "说明"} as Phase2TextPart]);
+                const block = richParagraph([{...part, flowDirection: selectionRole, placeholder: "添加" + selectionRole + "说明"} as Phase2TextPart]);
                 blocks.push({...block, emptyFlow: true});
             } else {
                 for (const [flowIndex, value] of values.entries()) {
                     if (!value) continue;
-                    blocks.push(richParagraph([editablePart(value, itemBinding(indexed ? field + "." + flowIndex : field, value,
-                        indexed ? "list_item" : "multiline"))]));
+                    const part = editablePart(value, itemBinding(indexed ? field + "." + flowIndex : field, value,
+                        indexed ? "list_item" : "multiline"));
+                    blocks.push(richParagraph([{...part, flowDirection: flowIndex === first ? selectionRole : undefined}]));
                 }
             }
             appendTables(tables, label, tableField, selectionRole)

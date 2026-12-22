@@ -150,6 +150,9 @@ describe("chapter 1 and chapter 2 presentation contracts", () => {
         }));
         const document = await buildPhase2Document(workspace, [{id: "chapter2", businessId: "chapter2", artifact: "chapter2-system-overview.json", parentId: null}]);
         const chapter = document.chapters.find(item => item.number === "2");
+        const functions = chapter?.blocks.find(block => block.softwareFunctions)?.softwareFunctions;
+        expect(functions?.items).toEqual([]);
+        expect(functions?.binding?.field).toBe("subsystem_and_software_functions");
         const relationship = chapter?.blocks.find(block => block.type === "paragraph" && block.text?.includes("下位机与上位机"));
         const processor = chapter?.blocks.find(block => block.type === "paragraph" && block.text?.startsWith("a. "));
         const memorySummary = chapter?.blocks.find(block => block.type === "paragraph" && block.text?.startsWith("b. "));

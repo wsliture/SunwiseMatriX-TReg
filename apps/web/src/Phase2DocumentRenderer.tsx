@@ -193,18 +193,26 @@ function bindingChanged(binding: Phase2EditBinding, annotation?: RequirementDiff
     return Boolean(field && annotation?.leafChanges?.some(change => change.path === bindingPath || change.path.startsWith(`${bindingPath}.`) || change.path.startsWith(`${bindingPath}[`)))
 }
 
+export function hardwareFlowText(text: string, direction?: Phase2TextPart["flowDirection"]): string {
+    if (!direction || !text.trim()) return text;
+    const prefix = direction === "输入流" ? /^输入(?:数据)?流(?:说明)?\s*[:：]/u : /^输出(?:数据)?流(?:说明)?\s*[:：]/u;
+    const value = text.trimStart();
+    return prefix.test(value) ? text : direction + "：" + value;
+}
+
 function EditablePart({part, editing, drafts, onDraft, tableCell, annotation}: {part: Phase2TextPart; editing?: boolean; drafts?: Record<string, unknown>; onDraft?: Props["onDraft"]; tableCell?: boolean; annotation?: RequirementDiffAnnotation}) {
     const [active, setActive] = useState(false);
-    if (!part.editable) return <>{part.text}</>;
+    const savedText = hardwareFlowText(part.text, part.flowDirection);
+    if (!part.editable) return <>{savedText}</>;
     if (!editing || !onDraft) return bindingChanged(part.binding, annotation)
-        ? <span data-diff-field={bindingField(part.binding)} className={annotation?.side === "before" ? "diff-text-delete" : "diff-text-insert"}>{part.text}</span>
-        : <>{part.text}</>;
+        ? <span data-diff-field={bindingField(part.binding)} className={annotation?.side === "before" ? "diff-text-delete" : "diff-text-insert"}>{savedText}</span>
+        : <>{savedText}</>;
     const binding = part.binding, draft = drafts?.[binding.edit_key] ?? binding.value;
     const value = Array.isArray(draft) ? draft.join("、") : String(draft ?? "");
     if (!active) return <span className="phase2-inline-edit-trigger" role="button" tabIndex={0}
         onClick={() => setActive(true)} onKeyDown={event => {
             if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setActive(true) }
-        }}>{value || part.placeholder || "　"}</span>;
+        }}>{hardwareFlowText(value, part.flowDirection) || part.placeholder || "　"}</span>;
     if (binding.options?.length) return <Select autoFocus value={value || undefined} style={{minWidth: 180}}
         options={binding.options.map(option => ({value: option, label: option}))}
         onChange={nextValue => onDraft(binding, nextValue)} onBlur={() => setActive(false)}/>;
@@ -223,7 +231,8 @@ function blockBindings(block: Phase2Block) {
         ...(block.itemBindings || []).filter((item): item is Phase2EditBinding => Boolean(item)),
         ...(block.headerBindings || []).filter((item): item is Phase2EditBinding => Boolean(item)),
         ...(block.cellBindings || []).flat().filter((item): item is Phase2EditBinding => Boolean(item)),
-        ...(block.sourceBinding ? [block.sourceBinding] : [])
+        ...(block.sourceBinding ? [block.sourceBinding] : []),
+        ...(block.softwareFunctions?.binding ? [block.softwareFunctions.binding] : [])
     ]
 }
 
@@ -239,6 +248,14 @@ function DiffText({annotation, businessId}: {annotation: RequirementDiffAnnotati
     const visible = (annotation.segments || []).filter(segment => segment.type === "EQUAL" || annotation.side === "before" && segment.type === "DELETE" || annotation.side === "after" && segment.type === "INSERT");
     return <>{businessId && <><span className={annotation.type === "RENUMBERED" ? `diff-text-${annotation.side}` : undefined}>{businessId}</span>： </>}
         {visible.map((segment, index) => <span key={index} className={segment.type === "DELETE" ? "diff-text-delete" : segment.type === "INSERT" ? "diff-text-insert" : undefined}>{segment.text}</span>)}</>
+}
+
+function softwareFunctionNumber(index: number): string {
+    let label = "";
+    for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
+        label = String.fromCharCode(97 + (value - 1) % 26) + label;
+    }
+    return label;
 }
 
 function Block({block, links, activeId, mode = "review", annotation, diffAnnotationsByNode, selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, availableTables, availableSourceRefs, chapterWarning, headingFooter, workbench, renderCoverageCell}: {
@@ -389,6 +406,41 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
             </Modal>
         </div>
     }
+    if (block.softwareFunctions) {
+        const {binding, items} = block.softwareFunctions;
+        const value = binding && drafts?.[binding.edit_key];
+        const functions = Array.isArray(value) ? value as string[] : items.map((item, index) => {
+            const previous = block.itemBindings?.[index];
+            const draft = previous && drafts?.[previous.edit_key];
+            return typeof draft === "string" ? draft : item;
+        });
+        const canEdit = editing && !readOnly && binding && onDraft;
+        if (!functions.length && !canEdit) return null;
+        const update = (next: string[]) => {
+            if (binding) onDraft?.(binding, next);
+        };
+        const insert = (index: number) => update([...functions.slice(0, index), "", ...functions.slice(index)]);
+        return <div {...anchorProps} className="phase2-paragraph">
+            <p>软件主要功能如下：</p>
+            {functions.map((item, index) => <p key={index}>
+                {softwareFunctionNumber(index)}.{" "}
+                {canEdit ? <>
+                    <Input size="small" aria-label={"功能 " + softwareFunctionNumber(index)} value={item}
+                        placeholder="输入功能名称" style={{width: "min(65%, 36rem)"}}
+                        onChange={event => update(functions.map((name, i) => i === index ? event.target.value : name))}/>
+                    <Button type="text" size="small" icon={<PlusOutlined/>} onClick={() => insert(index + 1)}>在此后新增</Button>
+                    <Button type="text" size="small" danger icon={<DeleteOutlined/>}
+                        onClick={() => update(functions.filter((_, i) => i !== index))}>删除</Button>
+                </> : <>
+                    {block.itemBindings?.[index] ? <EditablePart
+                        part={{text: item, editable: true, binding: block.itemBindings[index]!}} annotation={annotation}/> : item}
+                    {/[；。]$/u.test(item) ? "" : "；"}
+                </>}
+            </p>)}
+            {!functions.length && canEdit && <Button size="small" icon={<PlusOutlined/>} onClick={() => insert(0)}>新增功能</Button>}
+        </div>;
+    }
+
     if (block.type === "requirement_actions") {
         if (!editing || !block.requirementBinding?.allow_add) return null;
         const pending = (requirementOperations || []).filter(item => item.container_key === block.requirementBinding?.container_key && item.operation === "add_requirement");

@@ -178,6 +178,7 @@ export type TraceLink = {
     targetNode: RequirementNode
 };
 export type Phase2Block = {
+    softwareFunctions?: {items: string[]; binding?: Phase2EditBinding};
     emptyFlow?: boolean;
     hardwareCustom?: boolean;
     hardwareTables?: {key: string; tables: {id:string; title:string; columns:string[]; rows:string[][]}[]};
@@ -227,7 +228,9 @@ export type TableLayout = (string | DraftTable)[];
 export type Phase2TableOperation = {container_key: string; operation: "add_row" | "delete_row" | "add_column" | "delete_column" | "set_tables"; row_key?: string; column_key?: string; initial_value?: string | TableLayout | Record<string, string> | Phase2AddedColumnDraft; draft_key?: string};
 export type Phase2RequirementOperation = {container_key: string; operation: "add_requirement" | "delete_requirement"; requirement_key?: string; requested_suffix?: string; initial_value?: {tables?: DraftTable[]; content?: string; description?: string; related_description?: string; source_refs: string[]}; draft_key?: string};
 export type Phase2ReferenceOperation = {container_key: string; operation: "add_reference" | "update_reference" | "delete_reference"; reference_key?: string; initial_value?: {document_id: string; document_title: string}; draft_key?: string};
-export type Phase2TextPart = {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding; placeholder?: string};
+export type Phase2TextPart = {flowDirection?: "输入流" | "输出流"} & (
+    {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding; placeholder?: string}
+);
 export type Phase2Chapter = {
     artifact: string;
     number: string;
