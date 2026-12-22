@@ -93,6 +93,22 @@ describe("chapter 1 and chapter 2 presentation contracts", () => {
         expect(formatChapter2Processor("", "")).toBe("")
     });
 
+    it("binds functional group prose before the child heading", async () => {
+        const workspace = await mkdtemp(path.join(tmpdir(), "functional-group-prose-"));
+        const dataDir = path.join(workspace, ".matrix", "data");
+        await mkdir(dataDir, {recursive:true});
+        const artifact = "functional-test-content.json";
+        await writeFile(path.join(dataDir,artifact), JSON.stringify({children:[{title_no:"4.1.1",title:"初始化",
+            group_prose:"分组正文",children:[{title_no:"4.1.1.1",title:"控制器"}]}]}));
+        const doc = await buildPhase2Document(workspace,[{id:"group",businessId:"group",number:"4.1.1",artifact,parentId:null}]);
+        const blocks = doc.chapters.flatMap(chapter => chapter.blocks);
+        const index = blocks.findIndex(block => block.text === "分组正文");
+        expect(index).toBeGreaterThan(0);
+        const part = blocks[index].parts?.[0];
+        expect(part?.editable && part.binding.field).toBe("group_prose");
+        expect(blocks[index+1].text).toContain("4.1.1.1");
+    });
+
     it("binds functional table groups to individual processing requirements even when empty", async () => {
         const workspace = await mkdtemp(path.join(tmpdir(), "functional-tables-"));
         const dataDir = path.join(workspace, ".matrix", "data");

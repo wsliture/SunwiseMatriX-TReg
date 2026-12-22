@@ -516,12 +516,25 @@ function functional(data: Json, artifact: string, lookup: ReturnType<typeof maps
         const placeholder = Boolean(content) && text(content.summary) === "内容未生成" && !(content.processing || []).length;
         blocks.push(heading(`${number} ${text(node.title)}`, Math.min(number.split(".").length, 5), placeholder ? undefined : match?.id,
             placeholder ? [] : refs(node), placeholder ? undefined : match?.businessId, !placeholder && children.length === 0 && Boolean(content)));
-        if (children.length) return children.forEach(visit);
+        if (children.length) {
+            if (/^4\.1\.\d+$/u.test(number)) {
+                const prose = text(node.group_prose);
+                const groupKey = JSON.stringify([node.title_no, node.title, node.source_ref || ""]);
+                const part = editablePart(prose, binding(artifact, match?.id, "group_prose", prose,
+                    {container_id: number, identity: {group_key: groupKey}}, "multiline"));
+                blocks.push({...richParagraph([{...part, placeholder: "添加正文"} as Phase2TextPart]), emptyFlow: !prose});
+            }
+            return children.forEach(visit);
+        }
         if (!content) return;
         if (placeholder) { blocks.push(paragraph("内容未生成（该缺项没有可编辑的 raw 目标）。")); return }
         const containerExtra = {container_id: number, identity: {title_no: number}};
         const leafBinding = (field: string, value: unknown, kind?: Phase2EditBinding["kind"]) => placeholder ? undefined : binding(artifact, match?.id, field, value, containerExtra, kind);
-        if (text(content.summary)) blocks.push(richParagraph([editablePart(content.summary, leafBinding("summary", content.summary, "multiline"))]));
+        const summary = text(content.summary);
+        if (summary || /^4\.1\.\d+$/u.test(number)) {
+            const part = editablePart(summary, leafBinding("summary", summary, "multiline"));
+            blocks.push({...richParagraph([{...part, placeholder: "添加正文"} as Phase2TextPart]), emptyFlow: !summary});
+        }
         const inputItems = formatFunctionalFlowItems(content.input_flow);
         blocks.push(heading(`${number}.1 输入流说明`, 5), {
             type: "list",

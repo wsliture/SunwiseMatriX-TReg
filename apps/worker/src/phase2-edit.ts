@@ -171,7 +171,7 @@ export function startPhase2EditWorker(connection: Redis, db: Pool) {
                 modes = modes.filter(mode => mode !== "finalize_functional_other_content");
                 const functionalModes: string[] = [];
                 if (paths.some(value => String(value).endsWith("functional-init-content.raw.json"))) functionalModes.push("finalize_functional_init_content");
-                if (paths.some(value => !String(value).endsWith("functional-init-content.raw.json"))) functionalModes.push("finalize_functional_other_content");
+                if (paths.some(value => !String(value).endsWith("functional-init-content.raw.json") && !String(value).endsWith("functional-group-prose.json"))) functionalModes.push("finalize_functional_other_content");
                 modes.unshift(...functionalModes)
             }
             const all = generationMode ? modes : [...modes, "generate_phase2_traceability", "finalize_phase2_document"];
