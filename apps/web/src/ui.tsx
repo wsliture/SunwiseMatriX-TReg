@@ -1566,6 +1566,10 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         }} tableOperations={tableOperations} requirementOperations={requirementOperations} referenceOperations={referenceOperations}
         availableTables={inlineEditor.data?.available_tables || []}
         availableSourceRefs={inlineEditor.data?.available_source_refs || []}
+        onDiscardTable={(key, fields) => {
+            setEditorDrafts(current => Object.fromEntries(Object.entries(current).filter(([field]) => !fields.includes(field))));
+            setTableOperations(current => current.filter(item => item.container_key !== key));
+        }}
         onTableOperation={operation => { if (interactionLocked) return; recordEditActivity(); setTableOperations(current => {
             if (operation.draft_key) {
                 const duplicate = current.findIndex(item => item.draft_key === operation.draft_key);
@@ -1990,11 +1994,29 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             onCancel={() => setSaveConfirmOpen(false)}
             onOk={() => {
                 if (interactionLocked || saveInlineEdit.isPending) return;
+                const layouts = [
+                    ...tableOperations.filter(op => op.operation === "set_tables").map(op => op.initial_value),
+                    ...requirementOperations.map(op => op.initial_value?.tables)
+                ];
+                for (const layout of layouts) {
+                    if (!Array.isArray(layout)) continue;
+                    for (const table of layout) {
+                        if (typeof table === "string") continue;
+                        const columns = table.columns.map(name => name.trim());
+                        if (!table.title.trim() || !columns.every(Boolean) || new Set(columns).size !== columns.length) {
+                            message.error("请填写新增表格的表名和列名，同一张表的列名不能重复");
+                            setSaveConfirmOpen(false);
+                            return;
+                        }
+                    }
+                }
                 setSaveConfirmOpen(false);
                 setSourceEditBinding(undefined); setTableEditBinding(undefined); setTablePreviewId(undefined);
                 saveInlineEdit.mutate()
             }}>
             <p>保存当前修改并重建测试需求文档。</p>
+            {tableOperations.some(op => op.operation === "set_tables") &&
+                <p>表格编号和系统引用会自动更新。手写的表号将保留原文，请确认已核对。</p>}
         </Modal>
         {uploadFeedbackHolder}
         <Modal open={Boolean(pendingUpload)} title="覆盖当前测试需求文档？" okText="上传并覆盖" cancelText="取消"

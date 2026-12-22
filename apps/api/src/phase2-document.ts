@@ -8,11 +8,15 @@ export type Phase2RequirementBinding = {
     allow_add: boolean;
     prefix: string;
     mode: "functional" | "non_functional" | "interface";
+    tablePrefix?: string;
     interface_label?: string;
     related_description_options?: string[];
 };
 export type Phase2TextPart = {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding};
 export type Phase2Block = {
+    tableGroup?: {key: string; prefix: string; refs: string[]};
+    localTable?: {prefix: string; id: string};
+    interruptTable?: boolean;
     type: "heading" | "paragraph" | "list" | "table" | "table_selector" | "requirement_actions" | "reference_list" | "error";
     text?: string;
     level?: number;
@@ -266,10 +270,13 @@ function chapter2(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
     blocks.push(richParagraph([editablePart(data.system_relationship, rootBinding("system_relationship", data.system_relationship, "multiline"))]),
         richParagraph([{text: "a. CPU："}, editablePart(data.processor_type, rootBinding("processor_type", data.processor_type)), {text: "，主频："}, editablePart(processorFrequency, rootBinding("processor_frequency", processorFrequency))]),
         richParagraph([{text: "b. "}, editablePart(data.memory_io_summary, rootBinding("memory_io_summary", data.memory_io_summary, "multiline")), {text: formatChapter2MemoryReference(data.memory_io_summary, data.memory_io_tables?.length || 0)}]));
+    blocks[blocks.length - 1].tableGroup = {key: editKey({artifact, field: "memory_io_summary"}), prefix: "2",
+        refs: (data.memory_io_tables || []).map((_: Json, i: number) => String(i))};
     (data.memory_io_tables || []).forEach((item: Json, index: number) => {
         const value = normalizedTable(item, `存储器及I/O说明表${index + 1}`);
         if (!value) return;
         const tableTitle = cleanTableTitle(item.title) || `存储器及I/O说明表${index + 1}`;
+        value.localTable = {prefix: "2", id: String(index)};
         value.caption = `表2-${index + 1}  ${tableTitle}`;
         value.captionParts = [{text: `表2-${index + 1}  `}, editablePart(tableTitle, rootBinding(`memory_io_tables.${index}.title`, tableTitle))];
         value.headerBindings = (value.columns || []).map((column, columnIndex) => rootBinding(`memory_io_tables.${index}.columns.${columnIndex}`, column, "table_header"));
@@ -284,6 +291,7 @@ function chapter2(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
     });
     const interruptNo = (data.memory_io_tables?.length || 0) + 1;
     const interrupt = table(`表2-${interruptNo}  中断使用说明`, ["中断名称", "优先级", "周期（触发频率）/随机（频繁/偶发）", "触发方式", "执行功能"], (data.interrupts || []).map((item: Json) => [item.interrupt_name, item.priority, item.frequency_or_random, item.trigger_mode, item.execution_function]));
+    interrupt.interruptTable = true;
     interrupt.cellBindings = (interrupt.rows || []).map((row, rowIndex) => row.map((cell, cellIndex) => rootBinding(`interrupts.${rowIndex}.${["interrupt_name", "priority", "frequency_or_random", "trigger_mode", "execution_function"][cellIndex]}`, cell, "table_cell")));
     interrupt.tableBinding = {container_key: editKey({artifact, field: "interrupts"}), allow_add_row: true, allow_delete_row: true,
         allow_add_column: false, allow_delete_column: false,
@@ -499,7 +507,7 @@ function functional(data: Json, artifact: string, lookup: ReturnType<typeof maps
         const functionalPrefix = text(content.tr_code || node.tr_code || content.processing?.[0]?.requirement_id?.replace(/-\d+$/u, ""));
         const requirementBinding: Phase2RequirementBinding = {
             container_key: editKey({artifact, ...containerExtra, field: "processing"}), allow_add: !placeholder,
-            prefix: functionalPrefix, mode: "functional"
+            prefix: functionalPrefix, mode: "functional", tablePrefix: number
         };
         for (const processing of content.processing || []) {
             const requirementId = text(processing.requirement_id),
@@ -512,6 +520,8 @@ function functional(data: Json, artifact: string, lookup: ReturnType<typeof maps
                 parts: [{text: prefix}, editablePart(suffix, binding(artifact, target?.id, "requirement_id_suffix", suffix, {business_id: requirementId}, "requirement_id_suffix")), {text: "："}, editablePart(processing.content, binding(artifact, target?.id, "content", processing.content, {business_id: requirementId}, "multiline"))],
                 anchorId: target?.id,
                 businessId: requirementId,
+                tableGroup: {key: editKey({artifact, ...containerExtra, business_id: requirementId, field: "processing"}),
+                    prefix: number, refs: processing.table_refs || []},
                 sourceRefs: refs(processing),
                 sourceBinding: binding(artifact, target?.id, "source_refs", refs(processing), {business_id: requirementId}, "source_refs"),
                 requirementBinding,
@@ -524,6 +534,7 @@ function functional(data: Json, artifact: string, lookup: ReturnType<typeof maps
                 const {item, index: tableIndex} = found;
                 const value = normalizedTable(item, "关联表格");
                 if (value) {
+                    value.localTable = {prefix: number, id: text(tableRef)};
                     const tableNo = text(item.table_no);
                     const tableTitle = cleanTableTitle(item.title) || "关联表格";
                     value.caption = [tableNo, tableTitle].filter(Boolean).join(" ");

@@ -11,7 +11,10 @@ describe("phase2 local draft", () => {
 
     it("round trips a draft scoped to project and user", () => {
         const draft = {version: 1 as const, projectId: "p1", userId: "u1", editorDrafts: {field: "value"},
-            tableOperations: [], requirementOperations: [], referenceOperations: [], expectedRevision: "r1", editRunId: "run1"};
+            tableOperations: [], requirementOperations: [{operation:"add_requirement" as const, container_key:"processing",
+                draft_key:"new-1", initial_value:{content:"初始化",source_refs:["primary::SRS-1"],
+                    tables:[{id:"draft-table",title:"端口",columns:["名称"],rows:[["P1"]]}]}}],
+            referenceOperations: [], expectedRevision: "r1", editRunId: "run1"};
         writePhase2Draft(draft);
         expect(readPhase2Draft("p1", "u1")).toEqual(draft);
         expect(readPhase2Draft("p1", "u2")).toBeUndefined()

@@ -93,6 +93,24 @@ describe("chapter 1 and chapter 2 presentation contracts", () => {
         expect(formatChapter2Processor("", "")).toBe("")
     });
 
+    it("binds functional table groups to individual processing requirements even when empty", async () => {
+        const workspace = await mkdtemp(path.join(tmpdir(), "functional-tables-"));
+        const dataDir = path.join(workspace, ".matrix", "data");
+        await mkdir(dataDir, {recursive:true});
+        const artifact = "functional-test-content.json";
+        await writeFile(path.join(dataDir, artifact), JSON.stringify({children:[{
+            title_no:"4.1.1", title:"遥测", other_content:{summary:"遥测", input_flow:[], output_flow:[],
+                processing:["A","B","C"].map(requirement_id => ({requirement_id, content:"处理",table_refs:requirement_id === "C" ? [] : ["T"]})),
+                tables:[{table_id:"T",table_no:"表4.1.1-1",title:"端口",columns:["名称"],rows:[{名称:"P1"}]}]}
+        }]}));
+        const doc = await buildPhase2Document(workspace,[{id:"functional",businessId:"functional",artifact,parentId:null}]);
+        const blocks = doc.chapters.flatMap(chapter => chapter.blocks);
+        const groups = blocks.flatMap(block => block.tableGroup ? [block.tableGroup] : []);
+        expect(groups.map(group => group.refs)).toEqual([["T"],["T"],[]]);
+        expect(groups.map(group => JSON.parse(Buffer.from(group.key, "base64url").toString()).business_id)).toEqual(["A","B","C"]);
+        expect(blocks.filter(block => block.localTable?.id === "T")).toHaveLength(1);
+    });
+
     it("formats chapter 2 memory table references for single and multiple tables", () => {
         expect(formatChapter2MemoryReference("程序存储器用于存放程序。", 1)).toBe("具体见表2-1。");
         expect(formatChapter2MemoryReference("程序存储器用于存放程序", 2)).toBe("。具体见表2-1至表2-2。");
@@ -143,6 +161,10 @@ describe("chapter 1 and chapter 2 presentation contracts", () => {
         const prose = chapter?.blocks.filter(block => block.type === "paragraph").map(block => block.text);
         expect(prose).toContain("测试软件的软件级别为B，采用C51开发，研制单位为测试实验室。");
         expect(prose).toContain("软件开发平台为Keil Uvision2 IDE 2，编译环境为C51 V7.10、A51 V7.09、BL51 V5.03。");
+        expect(memorySummary?.tableGroup?.refs).toEqual(["0"]);
+        expect(memory?.localTable).toEqual({prefix: "2", id: "0"});
+        expect(interrupt?.localTable).toBeUndefined();
+        expect(interrupt?.interruptTable).toBe(true);
         expect(memorySummary?.text).toBe("b. 存储器地址空间见下表。具体见表2-1。");
         expect(memorySummary?.text).not.toContain("，具体见表2-1");
         expect(memorySummary?.text).not.toContain("表2-1至表2-1");

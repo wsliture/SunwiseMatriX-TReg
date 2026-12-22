@@ -137,8 +137,9 @@ export class Phase2EditsService {
             requirementOperations = Array.isArray(body.requirement_operations) ? body.requirement_operations : [], referenceOperations = Array.isArray(body.reference_operations) ? body.reference_operations : [];
         if (!changes.length && !tableOperations.length && !requirementOperations.length && !referenceOperations.length) throw new BadRequestException("编辑操作不能为空");
         if (changes.some((item: any) => typeof item?.edit_key !== "string" || !("value" in item))) throw new BadRequestException("changes格式无效");
-        const operations = new Set(["add_row", "delete_row", "add_column", "delete_column"]);
-        if (tableOperations.some((item: any) => typeof item?.container_key !== "string" || !operations.has(item?.operation))) throw new BadRequestException("table_operations格式无效");
+        const operations = new Set(["add_row", "delete_row", "add_column", "delete_column", "set_tables"]);
+        if (tableOperations.some((item: any) => typeof item?.container_key !== "string" || !operations.has(item?.operation)
+            || item.operation === "set_tables" && !Array.isArray(item.initial_value))) throw new BadRequestException("table_operations格式无效");
         const requirementOperationNames = new Set(["add_requirement", "delete_requirement"]);
         if (requirementOperations.some((item: any) => typeof item?.container_key !== "string" || !requirementOperationNames.has(item?.operation)
             || item.operation === "delete_requirement" && typeof item.requirement_key !== "string")) throw new BadRequestException("requirement_operations格式无效");

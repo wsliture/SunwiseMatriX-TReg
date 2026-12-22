@@ -178,6 +178,9 @@ export type TraceLink = {
     targetNode: RequirementNode
 };
 export type Phase2Block = {
+    tableGroup?: {key: string; prefix: string; refs: string[]};
+    localTable?: {prefix: string; id: string};
+    interruptTable?: boolean;
     type: "heading" | "paragraph" | "list" | "table" | "table_selector" | "requirement_actions" | "reference_list" | "error";
     text?: string;
     level?: number;
@@ -213,11 +216,13 @@ export type Phase2Block = {
     referenceBinding?: {container_key: string; node_id?: string}
 };
 export type Phase2EditBinding = {edit_key: string; node_id: string; field?: string; kind: "text" | "multiline" | "list_item" | "table_cell" | "table_header" | "source_refs" | "table_selection" | "requirement_id_suffix"; value: string | string[]; options?: string[]};
-export type Phase2RequirementBinding = {container_key: string; allow_add: boolean; prefix: string; mode: "functional" | "non_functional" | "interface"; interface_label?: string; related_description_options?: string[]};
+export type Phase2RequirementBinding = {tablePrefix?: string; tableOffset?: number; container_key: string; allow_add: boolean; prefix: string; mode: "functional" | "non_functional" | "interface"; interface_label?: string; related_description_options?: string[]};
 export type Phase2TableBinding = {container_key: string; allow_add_row: boolean; allow_delete_row: boolean; allow_add_column: boolean; allow_delete_column: boolean; row_keys: string[]; column_keys: string[]; new_row_columns?: string[]};
 export type Phase2AddedColumnDraft = {title: string; values: string[]};
-export type Phase2TableOperation = {container_key: string; operation: "add_row" | "delete_row" | "add_column" | "delete_column"; row_key?: string; column_key?: string; initial_value?: string | string[] | Record<string, string> | Phase2AddedColumnDraft; draft_key?: string};
-export type Phase2RequirementOperation = {container_key: string; operation: "add_requirement" | "delete_requirement"; requirement_key?: string; requested_suffix?: string; initial_value?: {content?: string; description?: string; related_description?: string; source_refs: string[]}; draft_key?: string};
+export type DraftTable = {id: string; title: string; columns: string[]; rows: string[][]};
+export type TableLayout = (string | DraftTable)[];
+export type Phase2TableOperation = {container_key: string; operation: "add_row" | "delete_row" | "add_column" | "delete_column" | "set_tables"; row_key?: string; column_key?: string; initial_value?: string | TableLayout | Record<string, string> | Phase2AddedColumnDraft; draft_key?: string};
+export type Phase2RequirementOperation = {container_key: string; operation: "add_requirement" | "delete_requirement"; requirement_key?: string; requested_suffix?: string; initial_value?: {tables?: DraftTable[]; content?: string; description?: string; related_description?: string; source_refs: string[]}; draft_key?: string};
 export type Phase2ReferenceOperation = {container_key: string; operation: "add_reference" | "update_reference" | "delete_reference"; reference_key?: string; initial_value?: {document_id: string; document_title: string}; draft_key?: string};
 export type Phase2TextPart = {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding};
 export type Phase2Chapter = {

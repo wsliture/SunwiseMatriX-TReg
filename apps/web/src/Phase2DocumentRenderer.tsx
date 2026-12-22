@@ -1,3 +1,4 @@
+import {PendingTables, projectTables, TableLayoutEditor} from "./TableLayoutEditor";
 import {CaseContext, CaseLinks} from "./DynamicCases";
 import {BrowseLink} from "./navigation";
 import {type ReactNode, createElement, useCallback, useContext, useEffect, useRef, useState} from "react";
@@ -28,6 +29,7 @@ type Props = {
     onEditSources?: (binding: Phase2EditBinding) => void;
     onEditTables?: (binding: Phase2EditBinding) => void;
     tableOperations?: Phase2TableOperation[];
+    onDiscardTable?: (key: string, fields: string[]) => void;
     onTableOperation?: (operation: Phase2TableOperation) => void;
     requirementOperations?: Phase2RequirementOperation[];
     onRequirementOperation?: (operation: Phase2RequirementOperation) => void;
@@ -299,7 +301,8 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
             draft_key: editingRequirementDraftKey || draftKey("requirement"),
             requested_suffix: numericSuffix(newRequirement.suffix) || undefined,
             initial_value: functionalRequirement
-                ? {content: newRequirement.content.trim(), source_refs: newRequirement.sourceRefs}
+                ? {...requirementOperations?.find(item => editingRequirementDraftKey && item.draft_key === editingRequirementDraftKey)?.initial_value,
+                    content: newRequirement.content.trim(), source_refs: newRequirement.sourceRefs}
                 : {description: newRequirement.content.trim(), related_description: newRequirement.related.trim(), source_refs: newRequirement.sourceRefs}});
         closeRequirementEditor()
     };
@@ -410,6 +413,11 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
                         return <Tag color="blue" key={sourceRef}>{option ? `${option.document_name} ${option.number || option.title}` : sourceRef}</Tag>
                     })}
                 </div>
+                {functionalRequirement && operation.initial_value && <PendingTables
+                    tables={operation.initial_value.tables || []} prefix={block.requirementBinding!.tablePrefix}
+                    offset={pending.slice(0,index).reduce((n, op) => n + (op.initial_value?.tables?.length || 0),
+                        block.requirementBinding!.tableOffset || 0)}
+                    onChange={tables => onRequirementOperation?.({...operation, initial_value: {...operation.initial_value!, tables}})}/>}
             </div>)}
             <Modal title={`${editingRequirementDraftKey ? "编辑待新增" : "新增"}${block.requirementBinding.interface_label ? `${block.requirementBinding.interface_label} ` : ""}TR`}
                 open={requirementModalOpen} width={680} okText="加入修改" cancelText="取消"
@@ -601,7 +609,7 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
     </div>
 }
 
-export function Phase2DocumentRenderer({chapters, links, activeId, mode = "review", diffAnnotations = [], selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, hideTitle, workbenchRequirementIds, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, interactionLocked, availableTables, availableSourceRefs, renderCoverageCell}: Props) {
+export function Phase2DocumentRenderer({onDiscardTable, chapters, links, activeId, mode = "review", diffAnnotations = [], selectedEntityUid, reviewScores, onSource, sourceHref, onEvaluate, hideTitle, workbenchRequirementIds, editing, drafts, onDraft, onEditSources, onEditTables, tableOperations, onTableOperation, requirementOperations, onRequirementOperation, referenceOperations, onReferenceOperation, onEditActivityEnd, readOnly, evaluationDisabled, interactionLocked, availableTables, availableSourceRefs, renderCoverageCell}: Props) {
     const documentRef = useRef<HTMLElement>(null);
     useEffect(() => {
         if (interactionLocked && documentRef.current?.contains(document.activeElement)) (document.activeElement as HTMLElement)?.blur()
@@ -625,7 +633,7 @@ export function Phase2DocumentRenderer({chapters, links, activeId, mode = "revie
     return <article ref={documentRef} className={`phase2-document${interactionLocked ? " phase2-interaction-locked" : ""}`} aria-disabled={interactionLocked || undefined} {...(interactionLocked ? {inert: true} : {})}>
         {!hideTitle && <header><h1>第三方测试需求</h1></header>}
         {chapters.map(chapter => {
-            const renderBlock = (block: Phase2Block, index: number, headingFooter = false) => <Block key={index} block={block} workbench={Boolean(workbenchRequirementIds)} headingFooter={headingFooter}
+            const renderOriginal = (block: Phase2Block, index: number, headingFooter = false) => <Block key={index} block={block} workbench={Boolean(workbenchRequirementIds)} headingFooter={headingFooter}
                                                          chapterWarning={chapterWarningForBlock(chapter, index)}
                                                          links={links} activeId={activeId} mode={mode} renderCoverageCell={renderCoverageCell} annotation={annotationForBlock(block)} diffAnnotationsByNode={annotationsByNode} selectedEntityUid={selectedEntityUid} reviewScores={reviewScores}
                                                          onSource={onSource} sourceHref={sourceHref} onEvaluate={onEvaluate} editing={editing} drafts={drafts} onDraft={onDraft} onEditSources={onEditSources} onEditTables={onEditTables} tableOperations={tableOperations} onTableOperation={onTableOperation}
@@ -633,7 +641,44 @@ export function Phase2DocumentRenderer({chapters, links, activeId, mode = "revie
                                                          referenceOperations={referenceOperations} onReferenceOperation={onReferenceOperation}
                                                          onEditActivityEnd={onEditActivityEnd}
                                                          readOnly={readOnly} evaluationDisabled={evaluationDisabled} availableTables={availableTables} availableSourceRefs={availableSourceRefs}/>;
+            const deleted = new Set(requirementOperations?.filter(op => op.operation === "delete_requirement").map(op => op.requirement_key));
+            const projection = editing && onTableOperation ? projectTables(chapter.blocks.filter(block =>
+                !block.requirementKey || !deleted.has(block.requirementKey)), tableOperations || []) : undefined;
+            const renderBlock = (block: Phase2Block, index: number, footer = false) => {
+                if (!projection || !onTableOperation) return renderOriginal(block, index, footer);
+                if (block.localTable) return null;
+                if (block.requirementKey && deleted.has(block.requirementKey)) return renderOriginal(block, index, footer);
+                if (block.type === "requirement_actions" && block.requirementBinding?.tablePrefix) {
+                    const tableOffset = projection.sequences.get(block.requirementBinding.tablePrefix) || 0;
+                    return renderOriginal({...block, requirementBinding:{...block.requirementBinding, tableOffset}}, index, footer);
+                }
+                const group = block.tableGroup;
+                if (block.interruptTable && projection.changed.has("2")) {
+                    return renderOriginal({...block, caption: `表2-${projection.memoryCount + 1}  中断使用说明`}, index);
+                }
+                if (group?.prefix === "2" && projection.changed.has("2") && block.parts) {
+                    const parts = block.parts.slice(0,-1);
+                    const summary = parts[1];
+                    const value = String(summary.editable ? drafts?.[summary.binding.edit_key] ?? summary.text : summary.text).trim();
+                    const n = projection.memoryCount;
+                    if (n) parts.push({text: (value && !/[。！？.!?]$/u.test(value) ? "。" : "") + "具体见表2-1" + (n > 1 ? "至表2-" + n : "") + "。"});
+                    block = {...block, parts};
+                }
+                if (!group) return renderOriginal(block, index, footer);
+                return <div key={group.key}>
+                    {renderOriginal(block, index, footer)}
+                    <TableLayoutEditor group={group} slots={projection.groups.get(group.key) || []}
+                        render={table => renderOriginal(table, index)} submit={onTableOperation}
+                        discard={table => onDiscardTable?.(table.tableBinding!.container_key, blockBindings(table).map(b => b.edit_key))}/>
+                </div>
+            };
+            const affected = projection?.changed;
+            const mentions = affected?.size ? new Set(chapter.blocks.flatMap(block => blockBindings(block)
+                .filter(b => b.kind !== "table_header" && b.kind !== "table_cell")
+                .flatMap(b => String(drafts?.[b.edit_key] ?? b.value).match(/表\s*\d+(?:\.\d+)*[-－]\d+/gu) || [])
+                .filter(ref => affected.has(ref.slice(1).trim().split(/[-－]/u)[0])))) : undefined;
             return <div className="phase2-chapter" data-artifact={chapter.artifact} key={chapter.artifact}>
+                {mentions && <Alert type="warning" showIcon message={`表号已调整，请检查手写引用${mentions.size ? "（" + [...mentions].join("、") + "）" : ""}。系统引用将在重建时更新。`}/>}
                 {workbenchRequirementIds ? workbenchChapterGroups(chapter).map(({start, end, card}) => {
                     const blocks = chapter.blocks.slice(start, end);
                     const heading = blocks[0];

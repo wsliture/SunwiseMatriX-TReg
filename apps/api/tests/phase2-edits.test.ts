@@ -39,6 +39,19 @@ describe("batch edits with timestamp-based version display", () => {
         }));
     });
 
+    it("queues an empty layout as removal of the last table, but rejects a missing layout", async () => {
+        const {service, create} = editingFixture();
+        const op = {container_key: Buffer.from(JSON.stringify({artifact: "chapter2-system-overview.json",
+            field: "memory_io_summary"})).toString("base64url"), operation: "set_tables"};
+        const body = {expected_revision: "rev", table_operations: [op]};
+        await expect(service.createBatch("project", user, body)).rejects.toThrow("table_operations格式无效");
+        const table_operations = [{...op, initial_value: []}];
+        await service.createBatch("project", user, {...body, table_operations});
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({request: expect.objectContaining({table_operations})})
+        }));
+    });
+
     it("keeps the length limit for named versions", async () => {
         const {service} = editingFixture();
         await expect(service.createBatch("project", user, {...edit, version_name: "X".repeat(51)}))
