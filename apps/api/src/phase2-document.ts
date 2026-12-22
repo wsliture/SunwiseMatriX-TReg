@@ -12,12 +12,15 @@ export type Phase2RequirementBinding = {
     interface_label?: string;
     related_description_options?: string[];
 };
-export type Phase2TextPart = {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding};
+export type Phase2TextPart = {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding; placeholder?: string};
 export type Phase2Block = {
+    emptyFlow?: boolean;
+    hardwareCustom?: boolean;
+    hardwareTables?: {key: string; tables: {id:string; title:string; columns:string[]; rows:string[][]}[]};
     tableGroup?: {key: string; prefix: string; refs: string[]};
     localTable?: {prefix: string; id: string};
     interruptTable?: boolean;
-    type: "heading" | "paragraph" | "list" | "table" | "table_selector" | "requirement_actions" | "reference_list" | "error";
+    type: "heading" | "paragraph" | "list" | "table" | "table_selector" | "hardware_tables" | "requirement_actions" | "reference_list" | "error";
     text?: string;
     level?: number;
     openQuestions?: string[];
@@ -391,7 +394,7 @@ async function hydrateHardwareTables(data: Json): Promise<string[]> {
     const tables: Json[] = [];
     for (const item of data.interfaces || []) {
         tables.push(...(item.overview_tables || []), ...(item.input_tables || []), ...(item.output_tables || []));
-        for (const topic of item.topics || []) tables.push(...(topic.input_tables || []), ...(topic.output_tables || []))
+        for (const topic of item.topics || []) tables.push(...(topic.overview_tables || []), ...(topic.input_tables || []), ...(topic.output_tables || []))
     }
     await Promise.all(tables.map(async item => {
         if (typeof item.table_html === "string" && typeof item.table_xml === "string") {
@@ -433,10 +436,12 @@ function hardware(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
         // Giving the overview paragraph the same anchor duplicates that exact trace block.
         if (interfaceId || overview) blocks.push(richParagraph([{text: interfaceId + (overview ? "：" : "")}, editablePart(overview, itemBinding("overview", overview, "multiline"))]));
         const appendTables = (tables: Json[], fallback: string, field: string, selectionRole: "概述" | "输入流" | "输出流") => {
-            const selectionBinding = itemBinding(field, (tables || []).map(table => text(table.table_id)).filter(Boolean), "table_selection");
+            const custom = (tables || []).filter(table => text(table.table_id).startsWith("CUSTOM-"));
+            const source = (tables || []).filter(table => !custom.includes(table));
+            const selectionBinding = itemBinding(field, source.map(table => text(table.table_id)).filter(Boolean), "table_selection");
             blocks.push({type: "table_selector", text: fallback,
                 selectionBinding, selectionRole});
-            for (const candidate of tables || []) {
+            for (const candidate of [...source, ...custom]) {
                 if (candidate.__unavailable) continue;
                 const sharedKey = text(candidate.table_id) || text(candidate.table_asset?.path);
                 const previousNumber = sharedKey ? renderedTables.get(sharedKey) : undefined;
@@ -448,18 +453,33 @@ function hardware(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
                 if (value) {
                     const finalNumber = `表${number}-${tableSequence++}`;
                     value.caption = `${finalNumber}  ${cleanTableTitle(value.caption) || fallback}`;
-                    value.selectionEditKey = selectionBinding?.edit_key;
+                    value.hardwareCustom = custom.includes(candidate);
+                    value.selectionEditKey = value.hardwareCustom ? undefined : selectionBinding?.edit_key;
                     value.sourceTableId = text(candidate.table_id);
                     blocks.push(value);
                     if (sharedKey) renderedTables.set(sharedKey, finalNumber)
                 }
             }
+            blocks.push({type:"hardware_tables", hardwareTables:{
+                key: editKey({artifact,...extra,field}),
+                tables:custom.map(table => ({id:text(table.table_id),title:text(table.title),columns:table.columns, rows:table.rows}))
+            }});
         };
         const flowGroup = (flows: unknown, tables: Json[], label: string, field: string, tableField: string, selectionRole: "输入流" | "输出流") => {
-            const values = flowList(flows), indexed = Array.isArray(flows);
-            for (const [flowIndex, value] of values.entries()) blocks.push(richParagraph([
-                editablePart(value, itemBinding(indexed ? `${field}.${flowIndex}` : field, value, indexed ? "list_item" : "multiline"))
-            ]));
+            const indexed = Array.isArray(flows);
+            const values = indexed ? flows.map(text) : [text(flows)];
+            const populated = values.some(Boolean);
+            if (!populated) {
+                const part = editablePart("", itemBinding(indexed ? field + ".0" : field, "", "multiline"));
+                const block = richParagraph([{...part, placeholder: "添加" + selectionRole + "说明"} as Phase2TextPart]);
+                blocks.push({...block, emptyFlow: true});
+            } else {
+                for (const [flowIndex, value] of values.entries()) {
+                    if (!value) continue;
+                    blocks.push(richParagraph([editablePart(value, itemBinding(indexed ? field + "." + flowIndex : field, value,
+                        indexed ? "list_item" : "multiline"))]));
+                }
+            }
             appendTables(tables, label, tableField, selectionRole)
         };
         appendTables(item.overview_tables, `${title}概述数据表`, "overview_tables", "概述");
@@ -471,6 +491,7 @@ function hardware(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
             const topicHeading = heading(`${topicNumber} ${text(sub.title || sub.name)}`, 4, topicNode?.id, refs(sub), topicNode?.businessId);
             topicHeading.parts = [{text: `${topicNumber} `}, editablePart(sub.title || sub.name, itemBinding(`topics.${subIndex}.title`, sub.title || sub.name))];
             blocks.push(topicHeading);
+            appendTables(sub.overview_tables, text(sub.title) + "概述数据表", "topics." + subIndex + ".overview_tables", "概述");
             flowGroup(sub.input_flow, sub.input_tables, `${text(sub.title)}输入数据表`, `topics.${subIndex}.input_flow`, `topics.${subIndex}.input_tables`, "输入流");
             flowGroup(sub.output_flow, sub.output_tables, `${text(sub.title)}输出数据表`, `topics.${subIndex}.output_flow`, `topics.${subIndex}.output_tables`, "输出流")
         })

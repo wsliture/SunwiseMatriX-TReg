@@ -204,7 +204,7 @@ function EditablePart({part, editing, drafts, onDraft, tableCell, annotation}: {
     if (!active) return <span className="phase2-inline-edit-trigger" role="button" tabIndex={0}
         onClick={() => setActive(true)} onKeyDown={event => {
             if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setActive(true) }
-        }}>{value || "　"}</span>;
+        }}>{value || part.placeholder || "　"}</span>;
     if (binding.options?.length) return <Select autoFocus value={value || undefined} style={{minWidth: 180}}
         options={binding.options.map(option => ({value: option, label: option}))}
         onChange={nextValue => onDraft(binding, nextValue)} onBlur={() => setActive(false)}/>;
@@ -645,6 +645,18 @@ export function Phase2DocumentRenderer({onDiscardTable, chapters, links, activeI
             const projection = editing && onTableOperation ? projectTables(chapter.blocks.filter(block =>
                 !block.requirementKey || !deleted.has(block.requirementKey)), tableOperations || []) : undefined;
             const renderBlock = (block: Phase2Block, index: number, footer = false) => {
+                if (block.emptyFlow && !editing) return null;
+                if (block.hardwareTables) {
+                    if (!editing || !onTableOperation) return null;
+                    const {key, tables} = block.hardwareTables;
+                    const draftKey = "hardware-tables-" + key;
+                    const layout = tableOperations?.find(op => op.draft_key === draftKey)?.initial_value;
+                    const draft = Array.isArray(layout) ? layout.filter(value => typeof value !== "string") : tables;
+                    return <PendingTables key={key} tables={draft} offset={0} onChange={next => onTableOperation({
+                        container_key:key, draft_key:draftKey, operation:"set_tables", initial_value:next,
+                    })}/>;
+                }
+                if (editing && block.hardwareCustom) return null;
                 if (!projection || !onTableOperation) return renderOriginal(block, index, footer);
                 if (block.localTable) return null;
                 if (block.requirementKey && deleted.has(block.requirementKey)) return renderOriginal(block, index, footer);

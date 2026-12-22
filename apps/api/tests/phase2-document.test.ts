@@ -241,6 +241,25 @@ describe("hardware interface anchors", () => {
         }))
     });
 
+    it("provides empty flow bindings and three table regions for a hardware topic", async () => {
+        const workspace = await mkdtemp(path.join(tmpdir(), "hardware-empty-flow-"));
+        const dataDir = path.join(workspace, ".matrix", "data");
+        await mkdir(dataDir, {recursive: true});
+        const artifact = "hardware-interface-model.json";
+        await writeFile(path.join(dataDir, artifact), JSON.stringify({interfaces:[{interface_id:"IF-1",title:"CAN",
+            input_flow:[],topics:[{title:"子主题",output_flow:[]}]}]}));
+        const doc = await buildPhase2Document(workspace,[
+            {id:"root",businessId:"root",artifact,number:"3.1",parentId:null},
+            {id:"interface",businessId:"IF-1",artifact,number:"3.1.1",parentId:"root"},
+        ]);
+        const blocks = doc.chapters.flatMap(chapter => chapter.blocks);
+        expect(blocks.filter(block => block.emptyFlow).map(block => {
+            const part = block.parts?.[0];
+            return part?.editable && JSON.parse(Buffer.from(part.binding.edit_key,"base64url").toString()).field;
+        })).toEqual(["input_flow.0","output_flow","topics.0.input_flow","topics.0.output_flow.0"]);
+        expect(blocks.filter(block => block.hardwareTables)).toHaveLength(6);
+    });
+
     it("binds scalar hardware input and output flows to the whole raw field", async () => {
         const workspace = await mkdtemp(path.join(tmpdir(), "phase2-hardware-flow-"));
         const dataDir = path.join(workspace, ".matrix", "data");
