@@ -1,14 +1,74 @@
-# Matrix测试需求管理工具 ARM64 离线部署
+# SunwiseMatriX-TReg AMD64 / ARM64 离线部署
 
 ## 服务器要求
 
-- Linux ARM64/aarch64
+- Linux AMD64/x86_64 或 ARM64/aarch64
+- Windows Docker Desktop（Linux 容器模式），使用 Docker Compose 及系统 Windows PowerShell；Docker Engine 架构须与包一致
 - Docker Engine 24或更高版本
 - 至少8GB内存和30GB可用磁盘空间
 - 外部防火墙仅需放行TCP `8089`
 - 能访问内部模型服务；运行过程不需要访问互联网
 
-## Windows构建机打包
+## Windows / Linux 构建机打包
+
+### 双架构快速开始
+
+Windows 构建（在 requirements-manager 目录）：
+
+```bat
+scripts\build-amd64-offline.bat
+scripts\build-arm64-offline.bat
+```
+
+Linux 构建（原生 Bash，无需安装 PowerShell）：
+
+```bash
+bash scripts/build-amd64-offline.sh
+bash scripts/build-arm64-offline.sh
+```
+
+Linux 两个入口复用 build-offline.sh，仅依赖 Bash、Docker Buildx、curl、tar、Python 3（标准库）及常见 Linux 系统工具；Windows 入口仍使用 build-offline.ps1。两者均支持代理、缓存、复用镜像和跳过构建。
+
+Linux 示例：bash scripts/build-amd64-offline.sh --reuse-local-third-party-images；使用 --help 查看参数，原 PowerShell 风格参数名也兼容。 Linux 代理须能被 Docker 构建容器访问；本机代理需监听可达的宿主机接口，而非仅监听 127.0.0.1。
+构建产物为 release/SunwiseMatriX-TReg-amd64-offline.tar.gz 和 release/SunwiseMatriX-TReg-arm64-offline.tar.gz。
+每个包都含 Linux Shell 与 Windows BAT 运维脚本，Windows 使用 Docker Desktop 自带的 Compose；Linux 使用随包提供的 Compose。
+下文 ARM64 示例只需替换架构后缀即可用于 AMD64。
+
+Windows 离线安装（AMD64 示例）：
+
+```bat
+tar -xf SunwiseMatriX-TReg-amd64-offline.tar.gz
+cd SunwiseMatriX-TReg-amd64-offline
+install.bat
+notepad .env
+notepad data\opencode-config\opencode.json
+start.bat
+status.bat
+logs.bat worker
+stop.bat
+compose.bat ps
+```
+
+Windows 升级：从新版独立解压目录执行 `upgrade.bat "D:\旧部署目录"`。
+仅支持同架构原地升级；旧 ARM64 部署路径及镜像标签继续兼容。升级备份和回滚原则与 Linux 一致，Windows 使用 Docker 容器内 tar 处理持久化数据归档。
+
+### 安全卸载（Windows / Linux）
+
+默认卸载仅移除当前部署的容器、专属空闲网络和未被其他容器使用的对应架构镜像，保留 data/、.env、离线包及脚本。
+
+| 模式 | Linux | Windows |
+|---|---|---|
+| 标准卸载 | ./uninstall.sh | uninstall.bat |
+| 保留镜像 | ./uninstall.sh --keep-images | uninstall.bat --keep-images |
+| 彻底卸载 | ./uninstall.sh --purge-data | uninstall.bat --purge-data |
+| 预览 | ./uninstall.sh --dry-run | uninstall.bat --dry-run |
+
+选项可以组合，例如 --purge-data --dry-run 只预览彻底卸载。彻底卸载必须手工输入 PURGE；停止容器后，将整个 data/ 和 .env 移至部署目录同级的 requirements-manager-uninstall-backup-* 冷备份目录（保留原文件、权限和遗留数据），而非直接递归删除。备份可能包含密钥和业务资料，请妥善保护。此操作不会清除历史备份，也不会立即释放备份中的磁盘空间；确认无需恢复后由管理员单独处理备份。交付包中的配置示例保留，以便再次安装。如果仅卸载镜像，可重新运行 install 再启动。目录级冷备份需在同一文件系统内完成；路径或挂载异常会终止卸载。
+
+卸载脚本使用容器的 Compose 部署目录和配置文件标签校验归属，不执行全局 Docker 清理；如同名项目属于另一目录、其他容器仍引用部署数据或停服失败，将拒绝清除数据。
+
+
+
 
 首次构建时，在 `requirements-manager` 目录执行：
 
@@ -50,13 +110,13 @@
 ## 安装
 
 ```bash
-tar -xf requirements-manager-arm64-offline.tar.gz
-cd requirements-manager-arm64-offline
+tar -xf SunwiseMatriX-TReg-arm64-offline.tar.gz
+cd SunwiseMatriX-TReg-arm64-offline
 chmod +x install.sh
 ./install.sh
 ```
 
-安装脚本会校验文件、导入ARM64镜像并创建数据目录。首次执行后必须编辑：
+安装脚本会校验文件、导入对应架构镜像并创建数据目录。首次执行后必须编辑：
 
 ```bash
 vi .env
@@ -112,8 +172,8 @@ COOKIE_NAME=access_token
 
 ```bash
 mkdir -p /opt/requirements-manager-new
-tar -xf requirements-manager-arm64-offline.tar.gz -C /opt/requirements-manager-new
-cd /opt/requirements-manager-new/requirements-manager-arm64-offline
+tar -xf SunwiseMatriX-TReg-arm64-offline.tar.gz -C /opt/requirements-manager-new
+cd /opt/requirements-manager-new/SunwiseMatriX-TReg-arm64-offline
 chmod +x ./*.sh bin/docker-compose
 ./upgrade.sh /opt/requirements-manager-arm64-offline
 ```

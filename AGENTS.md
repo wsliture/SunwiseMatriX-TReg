@@ -55,7 +55,7 @@ npm --workspace @matrix/web run test
 | 数据索引 | `apps/worker/src/indexing.ts` | DOCX 原文、需求节点和追踪关系入库 |
 | 编辑执行和版本 | `apps/worker/src/phase2-edit.ts`、`requirement-revisions.ts` | runner 调用、备份、重建、发布及恢复 |
 | 部署 | `docker/`、`docker-compose*.yml` | 镜像、反向代理、服务和共享卷 |
-| 离线交付 | `scripts/build-arm64-offline.ps1`、`offline/`、`release/` | ARM64 构建、部署说明与交付产物 |
+| 离线交付 | `scripts/build-offline.ps1`、`scripts/build-offline.sh`、`offline/`、`release/` | AMD64/ARM64 跨平台构建、部署说明与交付产物 |
 
 表中 Web、API、Worker 的简写文件名分别位于对应 `apps/<name>/src/`。定位源码用路径与函数/类名，不在维护文档中固定行号。
 
@@ -106,8 +106,8 @@ docker compose logs --tail=100 api worker opencode
 - API、Worker、OpenCode 共享 `/data/projects`；持久化工作区路径依赖各进程一致的挂载路径。
 - `opencode-config` 是模型/插件配置共享卷，API 写配置，Worker 只读，OpenCode 入口处理重启请求。
 - Nginx `/api/` 代理需要支持 SSE 长连接；修改代理时核查缓冲、超时和事件刷新。
-- 离线 ARM64 Compose 与默认 Compose 的镜像、端口及重启策略有差别。修改部署时核查两套配置及 `offline/` 说明。
-- 离线升级脚本隔离回归测试在Linux执行 `python3 -m unittest discover -s scripts/tests -v`，使用模拟Docker/Compose，不操作业务部署；不能替代真实ARM64升级验收。
+- 离线 AMD64/ARM64 Compose 与默认 Compose 的镜像、端口及重启策略有差别。修改部署时核查三套配置及 `offline/` 说明。
+- 离线升级脚本隔离回归测试在Linux执行 `python3 -m unittest discover -s scripts/tests -v`，使用模拟Docker/Compose，不操作业务部署；不能替代真实双架构及 Windows/Linux 升级验收。
 - 离线交付使用预置镜像与依赖，模型生成仍需已配置的可达模型服务。
 - 修改根 Matrix 插件或 runner 后，需要更新 OpenCode 镜像；仅重启 API/Worker 不会更新镜像内插件。
 
@@ -129,6 +129,6 @@ docker compose logs --tail=100 api worker opencode
 - [Phase 2 在线编辑](docs/phase2-online-editor.md)：编辑与确定性重建。
 - [Matrix Phase 2 架构](../docs/phase2-arch.md)：生成端组件与章节工作流。
 - [Phase 2 解析说明](../docs/phase2-parsing.md)：共同来源准备、文档解析和切片。
-- [离线部署说明](offline/README-OFFLINE.md)：ARM64 交付与运维。
+- [离线部署说明](offline/README-OFFLINE.md)：AMD64/ARM64 交付与运维。
 
 若改动跨越本工程与父目录 Matrix 插件，分别检查两边的工作区差异和验证结果。未经用户要求不自动提交。

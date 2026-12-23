@@ -2,6 +2,7 @@
 set -eu
 
 SOURCE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$SOURCE_DIR/bundle-common.sh"
 TARGET_DIR=${1:-}
 backup_root=""
 services_stopped=0
@@ -18,7 +19,7 @@ trap report_failure EXIT
 usage() {
   cat <<'EOF'
 用法：
-  ./upgrade.sh /现有/requirements-manager-arm64-offline
+  ./upgrade.sh /现有/部署目录
 
 请在“新版本离线包”的解压目录中执行本脚本，并把当前正在使用的旧部署目录作为参数。
 脚本不会覆盖旧部署中的 data/、.env 和 data/opencode-config/opencode.json。
@@ -39,15 +40,10 @@ for command_name in docker sha256sum cp date uname; do
   command -v "$command_name" >/dev/null 2>&1 || fail "系统缺少命令：$command_name"
 done
 docker info >/dev/null 2>&1 || fail "当前用户无法访问Docker，请检查Docker服务和用户权限"
-case "$(uname -m)" in
-  aarch64|arm64) ;;
-  *) fail "该离线升级包仅支持ARM64/aarch64，当前架构为 $(uname -m)" ;;
-esac
-
-for source_file in SHA256SUMS requirements-manager-arm64-images.tar docker-compose.yml compose.sh start.sh stop.sh status.sh logs.sh; do
+for source_file in SHA256SUMS docker-compose.yml compose.sh start.sh stop.sh status.sh logs.sh; do
   [ -f "$SOURCE_DIR/$source_file" ] || fail "新离线包缺少文件：$source_file"
 done
-[ -x "$SOURCE_DIR/bin/docker-compose" ] || fail "新离线包缺少可执行的 bin/docker-compose"
+[ -f "$SOURCE_DIR/bin/docker-compose" ] || fail "新离线包缺少可执行的 bin/docker-compose"
 [ -f "$TARGET_DIR/.env" ] || fail "旧部署目录缺少.env：$TARGET_DIR/.env"
 [ -d "$TARGET_DIR/data" ] || fail "旧部署目录缺少data目录：$TARGET_DIR/data"
 [ -s "$TARGET_DIR/data/opencode-config/opencode.json" ] || fail "旧部署缺少OpenCode配置文件"
@@ -56,6 +52,12 @@ done
 
 echo "[1/8] 校验新离线包完整性..."
 (cd "$SOURCE_DIR" && sed 's/\r$//' SHA256SUMS | sha256sum -c -)
+ARCH=$(bundle_platform "$SOURCE_DIR")
+check_engine_platform "$ARCH"
+TARGET_ARCH=$(bundle_platform "$TARGET_DIR") || fail "无法识别旧部署架构"
+[ "$TARGET_ARCH" = "$ARCH" ] || fail "禁止跨架构原地升级"
+IMAGE_ARCHIVE=$(bundle_archive "$SOURCE_DIR" "$ARCH")
+[ -f "$SOURCE_DIR/$IMAGE_ARCHIVE" ] || fail "缺少镜像归档：$IMAGE_ARCHIVE"
 
 timestamp=$(date +%Y%m%d-%H%M%S)
 target_parent=$(dirname "$TARGET_DIR")
@@ -71,8 +73,8 @@ docker inspect "$postgres_container" >/dev/null 2>&1 || fail "无法访问旧Pos
   > "$backup_root/matrix_requirements.dump"
 [ -s "$backup_root/matrix_requirements.dump" ] || fail "PostgreSQL逻辑备份为空，已终止升级"
 
-echo "[3/8] 导入新版本ARM64镜像..."
-docker load -i "$SOURCE_DIR/requirements-manager-arm64-images.tar"
+echo "[3/8] 导入新版本$ARCH镜像..."
+docker load -i "$SOURCE_DIR/$IMAGE_ARCHIVE"
 
 echo "[4/8] 停止旧服务（保留全部数据）..."
 # 必须在替换Compose前执行，确保旧版包含的MinIO也被停止并移除。
@@ -84,7 +86,7 @@ docker run --rm --user 0:0 \
   --entrypoint tar \
   -v "$TARGET_DIR:/source:ro" \
   -v "$backup_root:/backup" \
-  requirements-manager-postgres:arm64 \
+  "requirements-manager-postgres:$ARCH" \
   -czpf /backup/persistent-data.tar.gz -C /source data .env
 [ -s "$backup_root/persistent-data.tar.gz" ] || fail "持久化数据归档为空，已停止升级"
 (cd "$backup_root" && sha256sum matrix_requirements.dump persistent-data.tar.gz > BACKUP-SHA256SUMS)
@@ -95,7 +97,7 @@ cp -p "$TARGET_DIR/docker-compose.yml" "$backup_root/previous-docker-compose.yml
 
 echo "[6/8] 更新部署脚本和Compose配置..."
 mkdir -p "$TARGET_DIR/bin"
-for runtime_file in docker-compose.yml compose.sh install.sh start.sh stop.sh status.sh logs.sh upgrade.sh README-OFFLINE.md; do
+for runtime_file in docker-compose.yml compose.sh install.sh start.sh stop.sh status.sh logs.sh upgrade.sh bundle-common.sh bundle-platform README-OFFLINE.md offline-manager.ps1 compose.bat install.bat start.bat stop.bat status.bat logs.bat upgrade.bat uninstall.sh uninstall.bat; do
   if [ -f "$SOURCE_DIR/$runtime_file" ]; then
     cp -p "$SOURCE_DIR/$runtime_file" "$TARGET_DIR/$runtime_file"
   fi

@@ -28,7 +28,9 @@ with open(os.environ['EVENT_LOG'], 'a') as log:
     log.write(json.dumps(entry) + '\n')
 mode = os.environ['TEST_MODE']
 if name == 'docker':
-    if args[0] == 'inspect':
+    if args[0] == 'info' and '--format' in args:
+        print(os.environ.get('TEST_ENGINE', 'linux/aarch64'))
+    elif args[0] == 'inspect':
         print('unhealthy' if mode == 'unhealthy' and args[-1] == 'opencode-id' else 'healthy')
     elif args[0] == 'run':
         if mode == 'archive-failure': sys.exit(1)
@@ -80,7 +82,7 @@ class OfflineUpgradeTest(unittest.TestCase):
         env = (ROOT / '.env.offline.example').read_text().replace('replace-with-', 'test-only-')
         self.env_text = env + '\nMINIO_ACCESS_KEY=legacy\nMINIO_SECRET_KEY=replace-with-unused\n'
         (self.target / '.env').write_text(self.env_text)
-        self.old_compose = 'services:\n  minio:\n    image: old-minio\n'
+        self.old_compose = 'services:\n  postgres:\n    image: requirements-manager-postgres:arm64\n  minio:\n    image: old-minio\n'
         (self.target / 'docker-compose.yml').write_text(self.old_compose)
         self.new_compose = (ROOT / 'docker-compose.offline-arm64.yml').read_text()
         (self.source / 'docker-compose.yml').write_text(self.new_compose)
@@ -94,9 +96,9 @@ class OfflineUpgradeTest(unittest.TestCase):
         path.write_text(text, newline='\n')
         path.chmod(0o755)
 
-    def run_upgrade(self, mode='success'):
+    def run_upgrade(self, mode='success', engine='linux/aarch64'):
         env = {**os.environ, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
-               'EVENT_LOG': str(self.log), 'TEST_MODE': mode}
+               'EVENT_LOG': str(self.log), 'TEST_MODE': mode, 'TEST_ENGINE': engine}
         result = subprocess.run(['sh', str(self.source / 'upgrade.sh'), str(self.target)],
                                 env=env, capture_output=True, text=True, timeout=20)
         events = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -128,6 +130,26 @@ class OfflineUpgradeTest(unittest.TestCase):
             self.assertIn('data/minio/legacy', archive.getnames())
             self.assertEqual(archive.extractfile('.env').read().decode(), self.env_text)
         self.assertEqual((backup / 'previous-docker-compose.yml').read_text(), self.old_compose)
+
+    def test_amd64_upgrade_and_wrong_engine_rejected(self):
+        import hashlib
+        (self.source/'requirements-manager-arm64-images.tar').unlink()
+        (self.source/'SunwiseMatriX-TReg-amd64-images.tar').write_bytes(b'mock images')
+        (self.source/'bundle-platform').write_text('amd64\n')
+        self.old_compose = self.old_compose.replace(':arm64', ':amd64')
+        (self.target/'docker-compose.yml').write_text(self.old_compose)
+        self.new_compose = (ROOT/'docker-compose.offline-amd64.yml').read_text()
+        (self.source/'docker-compose.yml').write_text(self.new_compose)
+        files = ('docker-compose.yml', 'bundle-platform', 'SunwiseMatriX-TReg-amd64-images.tar')
+        (self.source/'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256((self.source/name).read_bytes()).hexdigest()}  {name}\n' for name in files))
+        result, events = self.run_upgrade(engine='linux/aarch64')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any('down' in e['args'] or 'load' in e['args'] for e in events))
+        result, events = self.run_upgrade(engine='linux/x86_64')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_preserved()
+        self.assertEqual((self.target/'bundle-platform').read_text(),'amd64\n')
 
     def test_shell_scripts_parse(self):
         for script in (ROOT / 'offline').glob('*.sh'):

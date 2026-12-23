@@ -222,9 +222,68 @@ WEB_ORIGIN=http://localhost:5173
 
 默认Compose没有向宿主机暴露Redis和OpenCode端口，因此完整API/Worker联调推荐在容器内进行。仅编译和单元测试时不需要启动全部服务。
 
-## ARM64离线部署
+## AMD64 / ARM64 离线部署
 
-项目支持在x86开发机上交叉构建Linux ARM64离线部署包。打包机需要Docker Buildx并可访问Docker Hub、npm和GitHub；目标服务器只需要Docker Engine，不需要网络或预装Compose。
+### 双架构快速开始
+
+Windows 构建（在 requirements-manager 目录）：
+
+```bat
+scripts\build-amd64-offline.bat
+scripts\build-arm64-offline.bat
+```
+
+Linux 构建（原生 Bash，无需安装 PowerShell）：
+
+```bash
+bash scripts/build-amd64-offline.sh
+bash scripts/build-arm64-offline.sh
+```
+
+Linux 两个入口复用 build-offline.sh，仅依赖 Bash、Docker Buildx、curl、tar、Python 3（标准库）及常见 Linux 系统工具；Windows 入口仍使用 build-offline.ps1。两者均支持代理、缓存、复用镜像和跳过构建。
+
+Linux 示例：bash scripts/build-amd64-offline.sh --reuse-local-third-party-images；使用 --help 查看参数，原 PowerShell 风格参数名也兼容。 Linux 代理须能被 Docker 构建容器访问；本机代理需监听可达的宿主机接口，而非仅监听 127.0.0.1。
+构建产物为 release/SunwiseMatriX-TReg-amd64-offline.tar.gz 和 release/SunwiseMatriX-TReg-arm64-offline.tar.gz。
+每个包都含 Linux Shell 与 Windows BAT 运维脚本，Windows 使用 Docker Desktop 自带的 Compose；Linux 使用随包提供的 Compose。
+下文 ARM64 示例只需替换架构后缀即可用于 AMD64。
+
+Windows 离线安装（AMD64 示例）：
+
+```bat
+tar -xf SunwiseMatriX-TReg-amd64-offline.tar.gz
+cd SunwiseMatriX-TReg-amd64-offline
+install.bat
+notepad .env
+notepad data\opencode-config\opencode.json
+start.bat
+status.bat
+logs.bat worker
+stop.bat
+compose.bat ps
+```
+
+Windows 升级：从新版独立解压目录执行 `upgrade.bat "D:\旧部署目录"`。
+仅支持同架构原地升级；旧 ARM64 部署路径及镜像标签继续兼容。升级备份和回滚原则与 Linux 一致，Windows 使用 Docker 容器内 tar 处理持久化数据归档。
+
+### 安全卸载（Windows / Linux）
+
+默认卸载仅移除当前部署的容器、专属空闲网络和未被其他容器使用的对应架构镜像，保留 data/、.env、离线包及脚本。
+
+| 模式 | Linux | Windows |
+|---|---|---|
+| 标准卸载 | ./uninstall.sh | uninstall.bat |
+| 保留镜像 | ./uninstall.sh --keep-images | uninstall.bat --keep-images |
+| 彻底卸载 | ./uninstall.sh --purge-data | uninstall.bat --purge-data |
+| 预览 | ./uninstall.sh --dry-run | uninstall.bat --dry-run |
+
+选项可以组合，例如 --purge-data --dry-run 只预览彻底卸载。彻底卸载必须手工输入 PURGE；停止容器后，将整个 data/ 和 .env 移至部署目录同级的 requirements-manager-uninstall-backup-* 冷备份目录（保留原文件、权限和遗留数据），而非直接递归删除。备份可能包含密钥和业务资料，请妥善保护。此操作不会清除历史备份，也不会立即释放备份中的磁盘空间；确认无需恢复后由管理员单独处理备份。交付包中的配置示例保留，以便再次安装。如果仅卸载镜像，可重新运行 install 再启动。目录级冷备份需在同一文件系统内完成；路径或挂载异常会终止卸载。
+
+卸载脚本使用容器的 Compose 部署目录和配置文件标签校验归属，不执行全局 Docker 清理；如同名项目属于另一目录、其他容器仍引用部署数据或停服失败，将拒绝清除数据。
+
+
+
+
+支持 Windows / Linux 构建 AMD64（x86-64）和 ARM64 离线包。构建机需要 Docker Buildx、curl、tar，Windows 使用 PowerShell，Linux 使用 Bash 和 Python 3，能访问 Docker Hub、npm 和 GitHub。跨架构构建要求目标架构执行支持（例如 QEMU）。Linux 离线服务器无需预装 Compose；Windows 使用 Docker Desktop Linux 容器模式和自带 Compose。
 
 当前使用共享项目文件系统，不部署MinIO。旧版离线部署请从新包目录执行 `./upgrade.sh /旧部署目录`；脚本保留旧数据和配置。
 
@@ -248,7 +307,7 @@ cd requirements-manager
 ./scripts/build-arm64-offline.ps1 -HostProxyUrl "http://127.0.0.1:7897"
 ```
 
-脚本会把按版本下载的ARM64 Docker Compose二进制缓存到 `release/download-cache/`。后续使用相同
+脚本会把按版本下载的对应架构的 Linux Docker Compose 二进制缓存到 `release/download-cache/`。后续使用相同
 `ComposeVersion` 构建时直接复用缓存，不再重复访问GitHub；切换版本会自动使用新的缓存文件。如需
 忽略现有缓存并重新下载，可执行：
 
@@ -258,13 +317,13 @@ cd requirements-manager
 
 可通过 `-DownloadCacheDirectory` 指定其他持久缓存目录；相对路径以仓库目录为基准，也可传入绝对路径。
 
-脚本会同时生成目录 `release/requirements-manager-arm64-offline/` 和可直接交付的 `release/requirements-manager-arm64-offline.tar.gz`，其中包含ARM64镜像归档、Compose二进制、校验文件和服务器脚本。
+脚本会同时生成目录 `release/SunwiseMatriX-TReg-arm64-offline/` 和可直接交付的 `release/SunwiseMatriX-TReg-arm64-offline.tar.gz`，其中包含ARM64镜像归档、Compose二进制、校验文件和服务器脚本。
 
-### 2. 在ARM64离线服务器安装
+### 2. 在离线服务器安装
 
 ```bash
-tar -xf requirements-manager-arm64-offline.tar.gz
-cd requirements-manager-arm64-offline
+tar -xf SunwiseMatriX-TReg-arm64-offline.tar.gz
+cd SunwiseMatriX-TReg-arm64-offline
 chmod +x install.sh
 ./install.sh
 ```

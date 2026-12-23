@@ -3,25 +3,28 @@ set -eu
 
 BASE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$BASE_DIR"
+. "$BASE_DIR/bundle-common.sh"
+ARCH=$(bundle_platform "$BASE_DIR")
+check_engine_platform "$ARCH"
 
 [ -f .env ] || { echo "错误：缺少.env，请先执行 ./install.sh" >&2; exit 1; }
 
 required_vars="POSTGRES_PASSWORD JWT_SECRET OPENCODE_USERNAME OPENCODE_PASSWORD ADMIN_USERNAME ADMIN_PASSWORD WEB_ORIGIN"
 for name in $required_vars; do
-  value=$(sed -n "s/^${name}=//p" .env | tail -n 1)
+  value=$(sed -n "s/^${name}=//p" .env | tr -d '\r' | tail -n 1)
   if [ -z "$value" ] || printf '%s' "$value" | grep -qi 'replace-with'; then
     echo "错误：请在.env中正确设置 $name" >&2
     exit 1
   fi
 done
 
-web_origin=$(sed -n 's/^WEB_ORIGIN=//p' .env | tail -n 1)
+web_origin=$(sed -n 's/^WEB_ORIGIN=//p' .env | tr -d '\r' | tail -n 1)
 case "$web_origin" in
   http://*:8089|https://*:8089) ;;
   *) echo "错误：WEB_ORIGIN必须是外部可访问地址并使用8089端口，例如 http://192.168.1.100:8089" >&2; exit 1 ;;
 esac
 
-jwt_secret=$(sed -n 's/^JWT_SECRET=//p' .env | tail -n 1)
+jwt_secret=$(sed -n 's/^JWT_SECRET=//p' .env | tr -d '\r' | tail -n 1)
 if [ ${#jwt_secret} -lt 32 ]; then
   echo "错误：JWT_SECRET至少需要32个字符" >&2
   exit 1
