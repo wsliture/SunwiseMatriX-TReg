@@ -113,23 +113,6 @@ html, body, #root {
     box-shadow: 0 2px 6px rgba(22, 119, 255, .18)
 }
 
-.login {
-    min-height: 100%;
-    min-height: 100vh;
-    min-height: 100dvh;
-    box-sizing: border-box;
-    padding: 24px;
-    display: grid;
-    place-items: center;
-    background: #e6eff9 url("./assets/matrix-requirements-login.png") center / cover no-repeat
-}
-
-.login > .ant-card {
-    width: 420px;
-    max-width: 100%;
-    box-shadow: 0 16px 48px rgba(38, 83, 140, .16)
-}
-
 .session-expired {
     min-height: 100%;
     display: grid;

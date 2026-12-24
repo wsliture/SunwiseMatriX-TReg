@@ -100,11 +100,10 @@ import {
     type RunEvent,
     type RunEventHistory,
     saveDownload,
-    resetSessionExpiredNotification,
     subscribeToSessionExpired,
     type TraceLink
 } from "./api";
-import {safeReturnTo} from "./sessionNavigation";
+import {Login} from "./Login";
 import {appendEditTimeOutbox, EditingTimeTracker, editTimeOutboxKey, formatEditDuration, readEditTimeOutbox, removeEditTimeOutbox} from "./editTime";
 import {DocxPreview} from "./DocxPreview";
 import {cacheHitRate, elapsedMilliseconds, formatElapsed, formatTokenCount, nonCachedTokens} from "./runMetrics";
@@ -145,27 +144,6 @@ function localMinute(value?: string) {
     if (!value) return "-";
     const date = new Date(value), pad = (number: number) => String(number).padStart(2, "0");
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-function Login() {
-    const nav = useNavigate(), location = useLocation(), qc = useQueryClient(), login = useMutation({
-        mutationFn: (v: {
-            username: string,
-            password: string
-        }) => api<CurrentUser>("/auth/login", {method: "POST", body: JSON.stringify(v)}), onSuccess: user => {
-            resetSessionExpiredNotification();
-            qc.setQueryData(["me"], user);
-            nav(safeReturnTo((location.state as {returnTo?: unknown} | null)?.returnTo), {replace: true})
-        }
-    });
-    return <div className="login"><Card title="SunwiseMatriX TReg"><Form layout="vertical"
-                                                                                            onFinish={v => login.mutate(v)}><Form.Item
-        name="username" label="用户名" rules={[{required: true}]}><Input/></Form.Item><Form.Item name="password"
-                                                                                                 label="密码"
-                                                                                                 rules={[{required: true}]}><Input.Password/></Form.Item>{login.error &&
-        <Alert type="error" message={login.error.message}/>}<Button block type="primary" htmlType="submit"
-                                                                    loading={login.isPending}>登录</Button></Form></Card>
-    </div>
 }
 
 function SessionExpired({onLogin}: {onLogin: () => void}) {
