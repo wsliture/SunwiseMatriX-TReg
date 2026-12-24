@@ -1,7 +1,7 @@
 import {coverageRevisionDiff} from "./coverageRevisionDiff";
 import {useProjectPageTitle} from "./projectPageTitle";
 import {createDiffScrollSync, isScrollKey} from "./diffScroll";
-import {BrowseButton, BrowseLink, pageHref, reviewHref} from "./navigation";
+import {BrowseButton, BrowseLink, pageHref, reviewHref, workbenchOriginParams} from "./navigation";
 import {useEffect, useMemo, useRef} from "react";
 import {Alert, Button, Empty, Segmented, Select, Spin} from "antd";
 import {ArrowLeftOutlined, HistoryOutlined, SwapOutlined} from "@ant-design/icons";
@@ -162,14 +162,15 @@ export function RequirementDiffPage() {
     const fromRevision = diff.data?.from ?? revisions.data?.find(item => item.id === actualFrom);
     const toRevision = diff.data?.to ?? revisions.data?.find(item => item.id === actualTo);
     const newerId = newerRevisionId(fromRevision, toRevision);
-    const sourceHref = (link: TraceLink) => reviewHref(id, {documentId: link.sourceNode.document?.id, sourceNodeId: link.sourceNodeId});
-    if (revisions.isLoading || (inFrame && project.isLoading)) return <Spin fullscreen/>;
-    if (revisions.error) return <Alert type="error" message="需求版本加载失败" description={revisions.error.message}/>;
+    const sourceHref = (link: TraceLink) => reviewHref(id, {...workbenchOriginParams(params), documentId: link.sourceNode.document?.id, sourceNodeId: link.sourceNodeId});
+    const header = (!inFrame || (project.data && !hideScope)) ? <AppHeader projectName={project.data?.name}/> : null;
+    if (revisions.isLoading || (inFrame && project.isLoading)) return <div className="requirement-diff-page">{header}<Spin fullscreen/></div>;
+    if (revisions.error) return <div className="requirement-diff-page">{header}<Alert type="error" message="需求版本加载失败" description={revisions.error.message}/></div>;
     return <div className="requirement-diff-page">
-        {project.data && project.data.source !== "MATRIX" && <AppHeader projectName={project.data.name}/>}
+        {header}
         <section className="requirement-diff-context-bar">
             <div className="requirement-diff-title">
-                <BrowseButton icon={<ArrowLeftOutlined/>} to={reviewHref(id, {})}>返回测试需求文档</BrowseButton>
+                <BrowseButton icon={<ArrowLeftOutlined/>} to={reviewHref(id, workbenchOriginParams(params))}>返回测试需求文档</BrowseButton>
                 <h1><HistoryOutlined/>版本更新历史对比</h1>
                 <span className="diff-project-summary" title={project.data?.name}>
                     {project.data?.name && <span>{project.data.name} · </span>}共 <b>{revisions.data?.length ?? 0}</b> 个已保存版本

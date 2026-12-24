@@ -1,13 +1,13 @@
 import {useEffect, useState} from "react";
 import {Alert, Button, Card, Dropdown, Empty, Input, Modal, Pagination, Progress, Segmented, Select, Space, Spin, Table, Tag, message} from "antd";
-import {AppstoreOutlined, CheckCircleOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOutlined, OrderedListOutlined, PlayCircleOutlined, PlusOutlined, SearchOutlined, StopOutlined, WarningOutlined} from "@ant-design/icons";
+import {AppstoreOutlined, CheckCircleOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOutlined, InfoCircleOutlined, OrderedListOutlined, PlayCircleOutlined, PlusOutlined, SearchOutlined, StopOutlined, WarningOutlined} from "@ant-design/icons";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
-import {useSearchParams} from "react-router-dom";
+import {useNavigate, useSearchParams} from "react-router-dom";
 import {api, type CurrentActivity, type Phase2Run, type CurrentUser, type Project} from "./api";
 import {ManagementLayout} from "./ManagementLayout";
 import {ProjectEditorModal} from "./ProjectEditorModal";
 import {ExecutionLogDrawer} from "./ExecutionLogDrawer";
-import {BrowseLink, pageHref} from "./navigation";
+import {BrowseLink, dashboardWorkbenchHref, pageHref, projectDetailHref} from "./navigation";
 import {activityPresentation} from "./projectPresentation";
 import {formatElapsed} from "./runMetrics";
 
@@ -43,7 +43,7 @@ function ProjectMetrics({project:p}: {project:DashboardProject}) {
 }
 export function ProjectsPage() {
     const qc=useQueryClient(), user=qc.getQueryData<CurrentUser>(["me"]), canEdit=user?.role==="ADMIN" || user?.role==="REVIEWER", administrator=user?.role==="ADMIN";
-    const [params,setParams]=useSearchParams(), q=params.get("q") || "", status=params.get("status") || "", view=params.get("view")==="list" ? "list" : "card";
+    const navigate=useNavigate(), [params,setParams]=useSearchParams(), q=params.get("q") || "", status=params.get("status") || "", view=params.get("view")==="list" ? "list" : "card";
     const rawPage=Number(params.get("page")), page=Number.isSafeInteger(rawPage) && rawPage>0 ? rawPage : 1, [search,setSearch]=useState(q);
     const update = (values: Record<string,string|undefined>, replace=false) => setParams(previous => {
         const next=new URLSearchParams(previous); for(const [key,val] of Object.entries(values)) {if(val) next.set(key,val);else next.delete(key);} return next;
@@ -68,7 +68,7 @@ export function ProjectsPage() {
         if(p.latestRun) Modal.confirm({title:"重新执行？",content:["FAILED","CANCELLED"].includes(p.latestRun.status)?"将从现有有效工件继续执行。":"将启动新一轮测试需求生成。",okText:"确认",cancelText:"取消",onOk:()=>execution.mutateAsync({p})});
         else execution.mutate({p});
     };
-    const href=(p:DashboardProject)=>pageHref(`/projects/${p.id}`,{q,status,page:page>1?String(page):undefined,view:view==="list"?view:undefined});
+    const href=(p:DashboardProject)=>dashboardWorkbenchHref(p.id, params);
     const elapsed=(p:DashboardProject)=>{
         const r=p.latestRun, a=p.currentActivity; if(a?.type==="PUBLISH" && a.startedAt) return formatElapsed(Math.max(0,(a.finishedAt?Date.parse(a.finishedAt):now)-Date.parse(a.startedAt)));
         if(r?.elapsedMs===undefined || !r.startedAt) return "—";
@@ -79,11 +79,12 @@ export function ProjectsPage() {
             ? <Button type="text" danger loading={execution.isPending && execution.variables?.p.id===p.id} onClick={()=>stop(p,p.latestRun!.id)}>停止执行</Button>
             : <Button type="text" disabled={projectBusy(p)} loading={execution.isPending && execution.variables?.p.id===p.id} onClick={()=>start(p)}>{p.latestRun?"重新执行":"开始执行"}</Button>)}
         <Button type="text" icon={<OrderedListOutlined/>} onClick={()=>setLog(p)}>执行日志</Button>
-        {(canEdit && p.source==="MANUAL" || administrator) && <Dropdown trigger={["click"]} menu={{items:[
+        <Dropdown trigger={["click"]} menu={{items:[
+            {key:"detail",label:<BrowseLink to={projectDetailHref(p.id,params)}>项目详情</BrowseLink>,icon:<InfoCircleOutlined/>},
             ...(canEdit && p.source==="MANUAL" ? [{key:"edit",label:"编辑",icon:<EditOutlined/>,disabled:projectBusy(p)}]:[]),
             ...(administrator ? [{key:"delete",label:"删除",icon:<DeleteOutlined/>,danger:true,disabled:projectBusy(p)}]:[])
-        ],onClick:({key})=>{if(key==="edit")setEditor(p);else if(key==="delete")Modal.confirm({title:"删除项目？",content:"将永久删除项目、源文档、生成工件和评审记录。",okText:"删除",cancelText:"取消",okButtonProps:{danger:true},onOk:()=>remove.mutateAsync(p.id)});}}}>
-            <Button type="text" aria-label={`${p.name} 更多操作`} icon={<EllipsisOutlined/>}/></Dropdown>}
+        ],onClick:({key})=>{if(key==="detail")navigate(projectDetailHref(p.id,params));else if(key==="edit")setEditor(p);else if(key==="delete")Modal.confirm({title:"删除项目？",content:"将永久删除项目、源文档、生成工件和评审记录。",okText:"删除",cancelText:"取消",okButtonProps:{danger:true},onOk:()=>remove.mutateAsync(p.id)});}}}>
+            <Button type="text" aria-label={`${p.name} 更多操作`} icon={<EllipsisOutlined/>}/></Dropdown>
     </div>;
     const stats = query.data?.statistics, statCards = [
         {label:"项目总数",value:stats?.total,key:"",icon:<FolderOutlined/>,color:"blue"},

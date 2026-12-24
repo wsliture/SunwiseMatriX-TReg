@@ -26,6 +26,39 @@ export function reviewHref(projectId: string, values: Record<string, string | un
     return pageHref(`/projects/${encodeURIComponent(projectId)}/review`, values, search);
 }
 
+// Carry only dashboard filters across routes; never carry a chapter, revision or debug-file selector.
+export function projectListParams(params: URLSearchParams) {
+    const page = Number(params.get("page"));
+    return {
+        q: params.get("q") || undefined,
+        status: params.get("status") || undefined,
+        page: Number.isSafeInteger(page) && page > 1 ? String(page) : undefined,
+        view: params.get("view") === "list" ? "list" : undefined
+    };
+}
+
+export function projectListHref(params: URLSearchParams) {
+    return pageHref("/", projectListParams(params));
+}
+
+export function projectDetailHref(projectId: string, params: URLSearchParams) {
+    return pageHref(`/projects/${encodeURIComponent(projectId)}`, projectListParams(params));
+}
+
+export function dashboardWorkbenchHref(projectId: string, params: URLSearchParams) {
+    return reviewHref(projectId, {...projectListParams(params), entry: "dashboard"});
+}
+
+export function workbenchOriginParams(params: URLSearchParams) {
+    return {...projectListParams(params), entry: params.get("entry") === "dashboard" ? "dashboard" : undefined};
+}
+
+export function workbenchBackNavigation(projectId: string, params: URLSearchParams) {
+    return params.get("entry") === "dashboard"
+        ? {backTo: projectListHref(params), backLabel: "返回项目列表", backTooltip: "返回项目列表"}
+        : {backTo: projectDetailHref(projectId, params), backLabel: "返回生成进度", backTooltip: "返回项目生成进度"};
+}
+
 export function resolveReviewLocation(params: URLSearchParams, requirements: {id: string; nodeType: string; number?: string | null}[], documents: {id: string; nodes: {id: string}[]}[]) {
     const requirementId = params.get("requirementId"), chapter = params.get("chapter"),
         documentId = params.get("documentId"), sourceNodeId = params.get("sourceNodeId");

@@ -8,65 +8,6 @@ html, body, #root {
     background: #eef3f8
 }
 
-.header {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    color: #fff;
-    font-size: 20px
-}
-
-.header > .ant-btn-circle {
-    flex: none
-}
-
-.header-brand, .header .header-back {
-    flex: none;
-    white-space: nowrap;
-}
-
-.header-project {
-    display: block;
-    min-width: 0;
-    max-width: 360px;
-    flex: 0 1 360px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: rgba(255, 255, 255, .75);
-    font-size: 14px;
-    line-height: 24px;
-}
-
-.header-project:focus-visible {
-    outline: 2px solid #91caff;
-    outline-offset: 3px;
-}
-
-.account-menu-trigger.ant-btn {
-    display: inline-grid;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    background: transparent
-}
-
-.account-menu-trigger.ant-btn:hover {
-    background: rgba(255, 255, 255, .14) !important
-}
-
-.account-menu-summary {
-    display: flex;
-    min-width: 130px;
-    flex-direction: column;
-    gap: 2px
-}
-
-.account-menu-summary span {
-    color: #8c8c8c;
-    font-size: 12px
-}
-
 .grow {
     flex: 1
 }
@@ -2461,10 +2402,6 @@ html, body, #root {
     align-items: start
 }
 
-.header > .ant-space {
-    margin-right: 12px
-}
-
 .requirement-diff-page {
     height: 100vh;
     display: flex;
@@ -2972,16 +2909,6 @@ a.browse-link:focus-visible, a.source-heading-link:focus-visible {
     text-decoration: none;
 }
 
-.header-brand {
-    font-weight: 700;
-    color: inherit;
-}
-
-a.header-brand:is(:link, :visited, :hover, :active) {
-    color: inherit;
-    text-decoration: none;
-}
-
 /* SunwiseMatrix workbench */
 :root {
     --matrix-surface: #f5f7fa;
@@ -2994,20 +2921,6 @@ a.header-brand:is(:link, :visited, :hover, :active) {
 
 .shell {
     background: var(--matrix-surface);
-}
-
-.header {
-    border-bottom: 1px solid var(--matrix-border);
-    color: #0f172a;
-    box-shadow: 0 1px 2px #0f172a0d;
-}
-
-.header-project {
-    color: #475569;
-}
-
-.account-menu-trigger.ant-btn:hover {
-    background: #eaf2ff !important;
 }
 
 .review-shell .trace-review {

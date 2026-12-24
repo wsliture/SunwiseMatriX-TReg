@@ -12,7 +12,7 @@ import {MatrixNavigation, type RequirementRequest} from "./matrixNavigation";
 import {useContext} from "react";
 import {ProjectIdentity} from "./projectIdentity";
 import {useProjectPageTitle} from "./projectPageTitle";
-import {BrowseButton, BrowseLink, pageHref, reviewHref, resolveReviewLocation} from "./navigation";
+import {BrowseButton, BrowseLink, pageHref, projectListHref, projectListParams, reviewHref, resolveReviewLocation, workbenchBackNavigation, workbenchOriginParams} from "./navigation";
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {
@@ -350,14 +350,14 @@ function RunLogs({run, onEvents, scrollPositions}: {
     </Card></>
 }
 
-function ChapterStatus({project, run, beforeLeave}: { project: Project; run?: Phase2Run; beforeLeave?: () => boolean }) {
+function ChapterStatus({project, run, beforeLeave, listParams}: { project: Project; run?: Phase2Run; beforeLeave?: () => boolean; listParams: ReturnType<typeof projectListParams> }) {
     const completed = new Set(run?.completedStages || []), missing = new Set(project.missingArtifacts || []),
         failed = run?.status === "FAILED";
     return <Card title="章节生成状态" className="chapter-status"><Row
         gutter={[12, 12]}>{CHAPTERS.map(([name, stage, artifact, chapter]) => {
         const ready = run ? completed.has(stage) : !missing.has(artifact);
         return <Col xs={24} md={12} xl={8} key={stage}>
-            <BrowseLink to={reviewHref(project.id, {chapter})} beforeLeave={beforeLeave} className={`chapter-status-row${ready ? " chapter-status-ready" : ""}`}
+            <BrowseLink to={reviewHref(project.id, {...listParams, chapter})} beforeLeave={beforeLeave} className={`chapter-status-row${ready ? " chapter-status-ready" : ""}`}
                     disabled={!ready}>
                 <span>{name}</span>{ready ?
                 <CheckCircleFilled className="chapter-ok" title="已成功生成"/> :
@@ -428,14 +428,14 @@ function ProjectPage() {
         }
     }, [debugOpen]);
     useEffect(() => { if (projectParams.has("debugFile")) setDebugOpen(true) }, [projectParams]);
-    const projectListHref = pageHref("/", {q: projectParams.get("q") || undefined, page: projectParams.get("page") || undefined, status: projectParams.get("status") || undefined, view: projectParams.get("view") || undefined});
-    if (query.isLoading) return <Shell backTo={projectListHref} backLabel="返回项目列表"><Spin/></Shell>;
+    const listBackHref = projectListHref(projectParams), listParams = projectListParams(projectParams);
+    if (query.isLoading) return <Shell backTo={listBackHref} backLabel="返回项目列表"><Spin/></Shell>;
     if (query.error) {
-        return <Shell backTo={projectListHref} backLabel="返回项目列表"><Content className="page"><Alert type="warning" showIcon
+        return <Shell backTo={listBackHref} backLabel="返回项目列表"><Content className="page"><Alert type="warning" showIcon
                                                        message="项目不存在或已被删除"
                                                        description={query.error.message}/></Content></Shell>
     }
-    if (!query.data) return <Shell backTo={projectListHref} backLabel="返回项目列表"><Spin/></Shell>;
+    if (!query.data) return <Shell backTo={listBackHref} backLabel="返回项目列表"><Spin/></Shell>;
     const p = query.data, latest = p.runs[0];
     const running = latest?.status === "RUNNING" || latest?.status === "QUEUED";
     const matrixManaged = Boolean(latest && latest.id === p.matrixRunId);
@@ -451,11 +451,11 @@ function ProjectPage() {
                     : Math.max(0, window.scrollY - contentDocumentTop)
             }
             setDebugOpen(value => !value)
-        }}>{debugOpen ? "关闭调试模式" : "调试模式"}</Button>}</Space><ChapterStatus project={p} run={latest} beforeLeave={confirmDebugLeave}/>
+        }}>{debugOpen ? "关闭调试模式" : "调试模式"}</Button>}</Space><ChapterStatus project={p} run={latest} beforeLeave={confirmDebugLeave} listParams={listParams}/>
         {p.status === "READY_FOR_REVIEW" && <div className="project-workbench-entry">
             <div><b>{reviewSummaryText(p.reviewSummary)}</b>
                 <span>可查看、编辑、评审、执行变更分析并导出第三方测试需求</span></div>
-            <BrowseButton type="primary" to={reviewHref(id, {})} beforeLeave={confirmDebugLeave}>打开测试需求工作台</BrowseButton>
+            <BrowseButton type="primary" to={reviewHref(id, listParams)} beforeLeave={confirmDebugLeave}>打开测试需求工作台</BrowseButton>
         </div>}
         <Card title="Phase 2测试需求生成"><Progress percent={latest?.progress || 0}
                                                     status={latest?.status === "FAILED" ? "exception" : running ? "active" : "normal"}/>
@@ -487,7 +487,7 @@ function ProjectPage() {
                                                                                                        onEvents={() => qc.invalidateQueries({queryKey: ["project", id]})}/>
         </Card></Content>;
     return <Shell className={debugOpen && user?.role === "ADMIN" ? "project-debug-shell" : ""}
-                  backTo={projectListHref} backLabel="返回项目列表" beforeLeave={confirmDebugLeave}>{debugOpen && user?.role === "ADMIN" ? <Splitter className="project-debug-splitter">
+                  backTo={listBackHref} backLabel="返回项目列表" beforeLeave={confirmDebugLeave}>{debugOpen && user?.role === "ADMIN" ? <Splitter className="project-debug-splitter">
         <Splitter.Panel min="38%" defaultSize="66%">{detail}</Splitter.Panel>
         <Splitter.Panel min={420} collapsible><DebugFilesPanel projectId={id} running={running} onDirtyChange={setDebugDirty}/></Splitter.Panel>
     </Splitter> : detail}</Shell>
@@ -628,7 +628,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             queryKey: matrixRun ? ["review-data", id, matrixRun.runId] : ["review-data", id],
             queryFn: () => api<ReviewData>(pageHref(`/projects/${encodeURIComponent(id)}/review-data`, {runId: matrixRun?.runId})),
             retry: false,
-            refetchInterval: query => (["QUEUED", "RUNNING"] as string[]).includes(query.state.data?.generation?.status || "") ? 3000 : false
+            refetchInterval: query => query.state.data?.project.status === "IMPORTING" || (["QUEUED", "RUNNING"] as string[]).includes(query.state.data?.generation?.status || "") ? 3000 : false
         }),
         trace = useQuery({
             queryKey: ["trace-links", id, activeSourceNodeId],
@@ -1271,8 +1271,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         const timer = setTimeout(clear, 2600);
         return () => {clearTimeout(timer); clear()};
     }, [requirementNavigation]);
+    const backNavigation = workbenchBackNavigation(id, searchParams);
     if (data.isLoading) return <Spin fullscreen/>;
-    if (data.error) return <Shell backTo={`/projects/${id}`}><Alert type="error" message="评审数据加载失败"
+    if (data.error) return <Shell {...backNavigation} hideHeader={embedded}><Alert type="error" message="评审数据加载失败"
                                                                     description={data.error.message}/></Shell>;
     const generationTail = generationActive ? <div className="phase2-generation-tail" role="status" aria-live="polite">
             <Spin size="small"/><span>后续章节仍在生成 · {generation?.currentStage ? stageName(generation.currentStage) : "任务启动中"}</span>
@@ -1614,7 +1615,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 disabled: interactionLocked || generationActive,
                 onClick: () => { setPendingAttention(false); setReviewCenterOpen(true) }
             }]), {
-                key: "diff", label: <BrowseLink to={`/projects/${id}/requirement-diff`} disabled={interactionLocked || generationActive}>变更分析</BrowseLink>, disabled: interactionLocked || generationActive
+                key: "diff", label: <BrowseLink to={pageHref(`/projects/${encodeURIComponent(id)}/requirement-diff`, workbenchOriginParams(searchParams))} disabled={interactionLocked || generationActive}>变更分析</BrowseLink>, disabled: interactionLocked || generationActive
             }]}}><Button icon={<EllipsisOutlined/>} disabled={interactionLocked} aria-label="更多操作"/></Dropdown>
         </> : <>
             <Button disabled={interactionLocked} onClick={() => { stopEditActivity(); clearEditingDraft() }}>放弃修改</Button>
@@ -1624,11 +1625,12 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         </>}</Space>
     </div>;
     const confirmLeavingEditor = () => !documentEditing || window.confirm("有表单仍未提交，确定要离开当前页面吗？");
-    return <Shell projectName={data.data?.project.name} backTooltip={data.data?.project.name ? `返回「${data.data.project.name}」的生成进度` : undefined} className="review-shell" hideHeader={embedded} backTo={`/projects/${id}`} backLabel="返回生成进度" beforeLeave={confirmLeavingEditor}>{reviewMessageContext}
+    return <Shell projectName={data.data?.project.name} className="review-shell" hideHeader={embedded} {...backNavigation} beforeLeave={confirmLeavingEditor}>{reviewMessageContext}
         {requestedChapter && !validRequestedChapter && <Alert className="phase2-generation-banner" type="warning" showIcon
             message="无法识别指定的测试需求章节" description="已显示当前可用的第一个章节。"/>}
         {requestedChapter && validRequestedChapter && !requestedChapterAvailable && <Alert className="phase2-generation-banner" type="info" showIcon
             message={`第 ${requestedChapter} 章仍在生成`} description="章节发布后页面会自动定位到相应内容。"/>}
+        {data.data?.project.status === "IMPORTING" && <Alert className="phase2-generation-banner" type="info" showIcon message="正在导入源文档" description="文档索引完成后将自动更新工作台。"/>}
         {generationActive && <Alert className="phase2-generation-banner" type="info" showIcon
             message="测试需求仍在生成，当前内容会持续更新"
             description={generationFinalizing ? "正在汇总最终文档，暂时无法保存修改。" :

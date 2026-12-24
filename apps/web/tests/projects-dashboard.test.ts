@@ -20,7 +20,7 @@ describe("project dashboard presentation", () => {
         expect(projectCoverageText({...base, dashboardStatus: "CANCELLED", currentActivity: {type: "GENERATION", status: "CANCELLED", progress: 63}})).toBe("—");
         expect(projectCoverageText({...base, dashboardStatus: "RUNNING", currentActivity: {type: "GENERATION", status: "RUNNING", progress: 63}})).toBe("待统计");
     });
-    it("renders a native stretched card link without nesting action buttons or changing list navigation", () => {
+    it("renders a native stretched workbench link for cards and lists without nesting action buttons", () => {
         const qc = new QueryClient();
         qc.setQueryData(["me"], {id: "admin", username: "admin", role: "ADMIN"});
         const project: DashboardProject = {
@@ -37,12 +37,32 @@ describe("project dashboard presentation", () => {
         try {
             const card = render("");
             expect(card).toContain('class="browse-link dashboard-project-name dashboard-project-card-link"');
-            expect(card).toMatch(/<a[^>]+href="\/projects\/p1\?q=Matrix&amp;status=SUCCEEDED&amp;page=2"[^>]*>Matrix 联调项目<\/a>/);
+            expect(card).toMatch(/<a[^>]+href="\/projects\/p1\/review\?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;entry=dashboard"[^>]*>Matrix 联调项目<\/a>/);
             expect(card).toMatch(/<button[^>]*>[\s\S]*?执行日志[\s\S]*?<\/button>/);
             expect(card).not.toMatch(/<a[^>]*dashboard-project-card-link[^>]*>[^<]*<button/);
             const list = render("&view=list");
             expect(list).not.toContain("dashboard-project-card-link");
-            expect(list).toContain('href="/projects/p1?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;view=list"');
+            expect(list).toContain('href="/projects/p1/review?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;view=list&amp;entry=dashboard"');
+        } finally {qc.clear();}
+    });
+    it("opens not-yet-generated Matrix projects in the workbench and keeps a detail menu for read-only viewers", () => {
+        const qc = new QueryClient();
+        qc.setQueryData(["me"], {id: "viewer", username: "viewer", role: "VIEWER"});
+        const project: DashboardProject = {
+            id: "p2", name: "待生成项目", source: "MATRIX", sourceVersion: 1, status: "PENDING_GENERATION",
+            dashboardStatus: "PENDING", createdAt: "2026-12-07T07:48:49Z", updatedAt: "2026-12-07T07:48:49Z",
+            currentActivity: null, latestRun: null, hasHistory: false, requirementCount: null, coverage: null
+        };
+        qc.setQueryData(["projects", "dashboard", "", "", 1], {
+            items: [project], total: 1, page: 1, pageSize: 6,
+            statistics: {total: 1, running: 0, completed: 0, stopped: 0, failed: 0}
+        });
+        try {
+            const html = renderToStaticMarkup(createElement(QueryClientProvider, {client: qc},
+                createElement(MemoryRouter, null, createElement(ProjectsPage))));
+            expect(html).toContain('href="/projects/p2/review?entry=dashboard"');
+            expect(html).toContain('aria-label="待生成项目 更多操作"');
+            expect(html).not.toContain("开始执行");
         } finally {qc.clear();}
     });
     it("classifies execution log event levels", () => {

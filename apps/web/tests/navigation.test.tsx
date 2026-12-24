@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
 import {MemoryRouter} from "react-router-dom";
-import {BrowseButton, BrowseLink, isPlainNavigation, navigationClick, pageHref, resolveReviewLocation, reviewHref} from "../src/navigation";
+import {BrowseButton, BrowseLink, dashboardWorkbenchHref, isPlainNavigation, navigationClick, pageHref, projectDetailHref, projectListHref, resolveReviewLocation, reviewHref, workbenchBackNavigation, workbenchOriginParams} from "../src/navigation";
 import type {MouseEvent} from "react";
 
 const event = (overrides = {}) => ({button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
@@ -77,5 +77,47 @@ describe("review deep links", () => {
         const first = resolveReviewLocation(new URLSearchParams("requirementId=r&documentId=d2&sourceNodeId=s2"), requirements, documents);
         const second = resolveReviewLocation(new URLSearchParams("chapter=4.1"), requirements, documents);
         expect(first.sourceNodeId).toBe("s2"); expect(second).toMatchObject({requirementId: "c", documentId: "d1", sourceNodeId: undefined});
+    });
+});
+
+describe("project dashboard to workbench navigation", () => {
+    const filters = new URLSearchParams("q=星载+控制&status=RUNNING&page=3&view=list");
+    const cleanList = "/?q=%E6%98%9F%E8%BD%BD+%E6%8E%A7%E5%88%B6&status=RUNNING&page=3&view=list";
+    it("carries list context in a real workbench link even when opened in a new tab", () => {
+        const href = dashboardWorkbenchHref("p/a", filters);
+        const url = new URL(href, "http://localhost");
+        expect(url.pathname).toBe("/projects/p%2Fa/review");
+        expect(url.searchParams.get("entry")).toBe("dashboard");
+        expect(workbenchBackNavigation("p/a", url.searchParams)).toMatchObject({backTo: cleanList, backLabel: "返回项目列表"});
+        expect(projectListHref(filters)).toBe(cleanList);
+    });
+
+    it("retains the old detail destination and return-to-progress behavior", () => {
+        expect(projectDetailHref("p1", filters)).toBe("/projects/p1" + cleanList.substring(1));
+        expect(workbenchBackNavigation("p1", filters)).toMatchObject({
+            backTo: projectDetailHref("p1", filters), backLabel: "返回生成进度"
+        });
+        expect(workbenchBackNavigation("p1", new URLSearchParams()).backTo).toBe("/projects/p1");
+    });
+
+    it("keeps dashboard context while excluding selection and revision parameters", () => {
+        const original = new URLSearchParams(filters);
+        original.set("entry", "dashboard");
+        original.set("chapter", "4.1");
+        original.set("sourceNodeId", "section");
+        original.set("from", "rev1");
+        original.set("to", "rev2");
+        const toReview = reviewHref("p1", {...workbenchOriginParams(original), requirementId: "r1"});
+        const url = new URL(toReview, "http://localhost");
+        expect(url.searchParams.get("requirementId")).toBe("r1");
+        expect(url.searchParams.get("entry")).toBe("dashboard");
+        expect(url.searchParams.has("chapter")).toBe(false);
+        expect(url.searchParams.has("from")).toBe(false);
+        expect(workbenchBackNavigation("p1", url.searchParams).backTo).toBe(cleanList);
+    });
+
+    it("drops malformed page or view values and other page-specific parameters", () => {
+        expect(dashboardWorkbenchHref("p1", new URLSearchParams("page=1.5&view=unknown&debugFile=secret&entry=other")))
+            .toBe("/projects/p1/review?entry=dashboard");
     });
 });
