@@ -1,3 +1,4 @@
+import {coverageRevisionDiff} from "./coverageRevisionDiff";
 import {useProjectPageTitle} from "./projectPageTitle";
 import {createDiffScrollSync, isScrollKey} from "./diffScroll";
 import {BrowseButton, BrowseLink, pageHref, reviewHref} from "./navigation";
@@ -106,10 +107,12 @@ export function RequirementDiffPage() {
         value: item.id, label: revisionTime(item, true) || item.versionLabel
     }));
     const changedArtifacts = new Set(visible.flatMap(item => [item.before?.artifact, item.after?.artifact]).filter(Boolean));
+    const coverageChanges = useMemo(() => left.data && right.data ? coverageRevisionDiff(left.data.chapters, right.data.chapters) : [], [left.data, right.data]);
+    if (coverageChanges.length) changedArtifacts.add("phase2-test-traceability.json");
     const chapters = (value?: {chapters: Phase2Chapter[]}) => (value?.chapters || []).filter(chapter =>
         (!hideScope || !isScopeChapter(chapter.artifact, chapter.number)) &&
         (!onlyChanged || changedArtifacts.has(chapter.artifact)));
-    const emptyComparison = onlyChanged && diff.data && !visible.length;
+    const emptyComparison = onlyChanged && diff.data && !visible.length && !coverageChanges.length;
     const annotations = (side: "before" | "after"): RequirementDiffAnnotation[] => visible.flatMap(change => {
         const node = side === "before" ? change.before : change.after;
         const changedValues = (change.leafChanges || []).map(item => side === "before" ? item.before : item.after).filter(value => typeof value === "string" || typeof value === "number").map(String);
@@ -202,7 +205,16 @@ export function RequirementDiffPage() {
                             onClick={() => update({kind: value, q: undefined, entityUid: undefined})}>{label} {count}</Button> : null
                     })}
                 </div>
-                {!visible.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="两个版本没有符合条件的变化"/> :
+                {coverageChanges.length > 0 && <section className="diff-directory-group">
+                    <h4>6 测试需求覆盖状态变化 ({coverageChanges.length})</h4>
+                    {coverageChanges.map(change => <div className="diff-change-item" key={change.sourceRef}>
+                        <span className="diff-change-details">
+                            <span className="diff-change-number">{change.sectionNumber} {change.sectionTitle}</span>
+                            <small>{change.beforeStatus} → {change.afterStatus}</small>
+                        </span>
+                    </div>)}
+                </section>}
+                {!visible.length ? !coverageChanges.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="两个版本没有符合条件的变化"/> :
                     groups.map(group => <section className="diff-directory-group" key={group.chapter}>
                         <h4>{group.chapter}</h4>
                         {group.items.map(change => {

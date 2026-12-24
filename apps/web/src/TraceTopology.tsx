@@ -34,7 +34,7 @@ export function buildTopology({documents, requirements, links}: GraphInput, gaps
         const sections = doc.nodes.flatMap(node => {
             const ids = targets.get(node.id);
             const chapter = gaps?.get(node.id);
-            const gap = chapter && !chapter.covered ? chapter : undefined;
+            const gap = chapter && chapter.coverageStatus === "uncovered" ? chapter : undefined;
             const items = ids ? requirements.filter(item => ids.has(item.id)) : [];
             if (!items.length && !gap) return [];
             items.forEach(item => linked.add(item.id));

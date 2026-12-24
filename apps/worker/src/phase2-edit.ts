@@ -165,7 +165,8 @@ export function startPhase2EditWorker(connection: Redis, db: Pool) {
             skippedCount += Number(applied.skipped_count || 0);
             const artifacts: string[] = batch ? applied.artifacts : [String(applied.artifact || request.artifact)];
             let modes = [...new Set(artifacts.flatMap(artifact => modeByArtifact[artifact] || []))];
-            if (!modes.length) throw new Error(`不支持重建工件 ${artifacts.join(", ")}`);
+            const coverageOnly = batch && artifacts.length === 1 && artifacts[0] === "phase2-test-traceability.json" && !generationMode;
+            if (!modes.length && !coverageOnly) throw new Error(`不支持重建工件 ${artifacts.join(", ")}`);
             if (artifacts.includes("functional-test-content.json")) {
                 const paths: string[] = applied.raw_paths || [applied.raw_path];
                 modes = modes.filter(mode => mode !== "finalize_functional_other_content");
@@ -210,7 +211,7 @@ export function startPhase2EditWorker(connection: Redis, db: Pool) {
                 await client.query(`insert into "AuditLog" ("userId",action,"resourceType","resourceId",detail) values ($1,'PHASE2_EDIT_REBUILT','Phase2EditRun',$2,$3)`,
                     [row.userId, runId, JSON.stringify({operation: row.operation, targetBusinessId: row.targetBusinessId,
                         requirementId: applied.requirement_id, requirementIdRenames: applied.requirement_id_renames || [],
-                        previousValue: applied.previous_value, backupPath})]);
+                        previousValue: applied.previous_value, coverageOperations: request.coverage_operations || [], backupPath})]);
                 await client.query("commit")
             } catch (error) { await client.query("rollback"); throw error } finally { client.release() }
             return {ok: true}

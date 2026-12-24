@@ -135,7 +135,13 @@ export class Phase2EditsService {
         if (versionName.length > 50) throw new BadRequestException("版本名称不能超过50个字符");
         const changes = Array.isArray(body.changes) ? body.changes : [], tableOperations = Array.isArray(body.table_operations) ? body.table_operations : [],
             requirementOperations = Array.isArray(body.requirement_operations) ? body.requirement_operations : [], referenceOperations = Array.isArray(body.reference_operations) ? body.reference_operations : [];
-        if (!changes.length && !tableOperations.length && !requirementOperations.length && !referenceOperations.length) throw new BadRequestException("编辑操作不能为空");
+        const coverageOperations = body.coverage_operations ?? [];
+        if (!Array.isArray(coverageOperations) || coverageOperations.length > 1000 ||
+            coverageOperations.some((item: any) => typeof item?.source_ref !== "string" || !item.source_ref ||
+                !["requirement", "non_requirement"].includes(item.classification))) throw new BadRequestException("coverage_operations格式无效");
+        if (coverageOperations.length && (changes.length || tableOperations.length || requirementOperations.length || referenceOperations.length))
+            throw new BadRequestException("需求分类须单独提交");
+        if (!changes.length && !tableOperations.length && !requirementOperations.length && !referenceOperations.length && !coverageOperations.length) throw new BadRequestException("编辑操作不能为空");
         if (changes.some((item: any) => typeof item?.edit_key !== "string" || !("value" in item))) throw new BadRequestException("changes格式无效");
         const operations = new Set(["add_row", "delete_row", "add_column", "delete_column", "set_tables"]);
         if (tableOperations.some((item: any) => typeof item?.container_key !== "string" || !operations.has(item?.operation)
@@ -157,6 +163,7 @@ export class Phase2EditsService {
         if (edit) throw new ConflictException("该项目已有编辑重建任务");
         let generationMode = false;
         if (generation) {
+            if (coverageOperations.length) throw new ConflictException("测试需求生成完成后才能修改需求分类");
             const current = String(generation.currentStage || "").split(":", 1)[0];
             if (["generate_phase2_traceability", "finalize_phase2_document"].includes(current)) {
                 throw new ConflictException("正在汇总最终文档，请稍后保存")
@@ -167,7 +174,12 @@ export class Phase2EditsService {
             if (!artifacts.length || unavailable.length) throw new ConflictException("只能编辑已经完成生成的章节");
             generationMode = true
         }
+        if (coverageOperations.length) {
+            const report = await stat(path.join(project.workspacePath, ".matrix", "reports", "phase2-test-requirements.docx")).catch(() => null);
+            if (!report?.isFile() || !report.size) throw new ConflictException("测试需求生成完成后才能修改需求分类");
+        }
         const request = {directory: project.workspacePath, expected_revision: body.expected_revision, version_name: versionName, changes, table_operations: tableOperations,
+            coverage_operations: coverageOperations,
             requirement_operations: requirementOperations, reference_operations: referenceOperations,
             expected_artifact_revisions: body.expected_artifact_revisions, generation_mode: generationMode};
         const run = await this.db.$transaction(async tx => {
@@ -182,7 +194,7 @@ export class Phase2EditsService {
             if (!generationMode) await tx.project.update({where: {id: projectId}, data: {status: "REBUILDING"}});
             await tx.auditLog.create({data: {userId: user.id, action: "PHASE2_EDIT_BATCH", resourceType: "Project", resourceId: projectId,
                 detail: {runId: created.id, changeCount: changes.length, tableOperationCount: tableOperations.length,
-                    requirementOperationCount: requirementOperations.length, referenceOperationCount: referenceOperations.length, versionName} as any}});
+                    requirementOperationCount: requirementOperations.length, referenceOperationCount: referenceOperations.length, coverageOperations, versionName} as any}});
             return created
         });
         await queue.add("phase2-edit", {editRunId: run.id}, {jobId: run.id, removeOnComplete: 100, removeOnFail: 100});

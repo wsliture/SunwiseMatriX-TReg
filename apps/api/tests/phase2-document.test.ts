@@ -429,3 +429,21 @@ describe("non-functional requirement editor contracts", () => {
         expect(action?.requirementBinding?.related_description_options).toContain("隐含需求：响应时间")
     })
 });
+
+it("renders all source classification states with the same valid IDs as coverage statistics", async () => {
+    const workspace = await mkdtemp(path.join(tmpdir(), "phase2-coverage-doc-"));
+    const data = path.join(workspace, ".matrix", "data");
+    await mkdir(data, {recursive: true});
+    const row = (section_number: string, ids: string[], classification?: string) => ({
+        source_ref: "primary::SRS-" + section_number, document_name: "需求规格说明", section_number, section_title: "章节", test_requirement_ids: ids, classification
+    });
+    await writeFile(path.join(data, "phase2-test-traceability.json"), JSON.stringify({rows: [
+        row("1", ["TR-001"]), row("2", []), row("3", [], "requirement"), row("4", ["TR-INVALID"]), row("5", ["IF-HI-01"])
+    ]}));
+    const doc = await buildPhase2Document(workspace, [
+        {nodeType: "requirement", businessId: "TR-001"}, {nodeType: "section", businessId: "hardware", artifact: "hardware-interface-model.json", content: {interface_id: "IF-HI-01"}}
+    ]);
+    const table = doc.chapters.find(chapter => chapter.number === "6")!.blocks.find(block => block.coverageRows)!;
+    expect(table.rows!.map(row => row[3])).toEqual(["TR-001", "非测试需求项", "未覆盖", "未覆盖", "IF-HI-01"]);
+    expect(table.coverageRows!.map(row => row.targetIds)).toEqual([["TR-001"], [], [], [], ["IF-HI-01"]]);
+});

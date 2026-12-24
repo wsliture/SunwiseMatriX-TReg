@@ -4102,3 +4102,16 @@ button.workbench-coverage:hover, button.workbench-coverage[aria-expanded=true] {
     background: #ffedd5 !important;
     outline: 2px solid #fb923c;
 }
+
+/* Source requirement coverage classification */
+.source-coverage-totals span:nth-child(3) b, .coverage-identifier-status.cov-uncovered { color: #b91c1c; }
+.source-coverage-totals span:last-child b, .cov-non_requirement { color: #64748b; }
+.coverage-list-row { display: flex; align-items: center; gap: 6px; padding-inline: 8px; border-bottom: 1px solid #f1f5f9; }
+.coverage-list-row > button:not(.ant-btn) { flex: 1; min-width: 0; width: auto; padding-inline: 4px; }
+.coverage-list-row .coverage-classify { flex: none; font-size: 12px; padding-inline: 4px; }
+.coverage-bulk { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+.coverage-identifier-status { display: inline-block; padding: 2px 8px; border-radius: 4px; font-weight: 600; }
+.coverage-identifier-status.cov-uncovered { background: #fef2f2; }
+.coverage-identifier-status.cov-non_requirement { background: #f1f5f9; }
+.coverage-identifier-link, .coverage-identifier-link .ant-btn { font-weight: 600; }
+.review-shell .source-reader-heading .cov-non_requirement { background: #f1f5f9; border-color: #cbd5e1; color: #64748b; }

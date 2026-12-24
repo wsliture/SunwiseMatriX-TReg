@@ -1,3 +1,4 @@
+import {buildCoverage} from "./coverage.js";
 import {readFile, readdir} from "node:fs/promises";
 import path from "node:path";
 
@@ -230,7 +231,7 @@ function maps(requirements: any[]) {
     const byArtifactNumber = new Map(requirements.filter(item => item.number).map(item => [`${item.artifact}:${item.number}`, item]));
     const root = (artifact: string) => requirements.find(item => item.artifact === artifact && item.parentId == null);
     const anchor = (artifact: string, number?: string, businessId?: string) => (businessId ? byBusiness.get(businessId) : undefined) || (number ? byArtifactNumber.get(`${artifact}:${number}`) : undefined);
-    return {root, anchor}
+    return {root, anchor, requirements}
 }
 
 function chapter1(data: Json, artifact: string, lookup: ReturnType<typeof maps>): Phase2Block[] {
@@ -767,10 +768,12 @@ async function attachRawOpenQuestions(dataDir: string, number: string, data: Jso
 function traceability(data: Json, artifact: string, lookup: ReturnType<typeof maps>): Phase2Block[] {
     const root = lookup.root(artifact), rows = data.rows || [],
         requirementCount = data.summary?.requirement_count ?? [...new Set(rows.flatMap((item: Json) => item.test_requirement_ids || []))].length;
+    const coverage = new Map(buildCoverage(rows, [], lookup.requirements).items.map(item => [item.sourceRef, item]));
     const coverageTable = table("表6-1  测试需求覆盖表", ["文档名称", "章节号", "标题名称", "测试需求标识"],
         rows.map((row: Json) => [row.document_name === "主SRS" ? "需求规格说明" : row.document_name, row.section_number || row.section_no || row.source_section_no,
-            row.section_title, row.test_requirement_ids?.length ? compressRequirementIds(row.test_requirement_ids).join("\n") : "非测试需求项"]));
-    coverageTable.coverageRows = rows.map((row: Json) => ({sourceRef: text(row.source_ref), targetIds: list(row.test_requirement_ids)}));
+            row.section_title, coverage.get(row.source_ref)?.covered ? compressRequirementIds(coverage.get(row.source_ref)!.requirementIds).join("\n")
+                : coverage.get(row.source_ref)?.coverageStatus === "uncovered" ? "未覆盖" : "非测试需求项"]));
+    coverageTable.coverageRows = rows.map((row: Json) => ({sourceRef: text(row.source_ref), targetIds: coverage.get(row.source_ref)?.requirementIds ?? []}));
     return [heading("6 测试需求覆盖性说明", 1, root?.id, refs(data), root?.businessId),
         paragraph(`经过上述的测试需求分析过程，共总结出测试点 ${requirementCount} 项。`),
         paragraph("本测试需求总结的测试点覆盖了需求规格说明书的内容，具体的对应关系如下表。"), coverageTable]

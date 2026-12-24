@@ -49,3 +49,20 @@ describe("Phase 2 edit publication planning", () => {
         expect(await readFile(report, "utf8")).toBe("report-before")
     })
 });
+
+it("keeps coverage classification draft separate from the published trace on rebuild failure", async () => {
+    const workspace = await mkdtemp(path.join(tmpdir(), "phase2-coverage-backup-"));
+    const data = path.join(workspace, ".matrix", "data"), reports = path.join(workspace, ".matrix", "reports");
+    await mkdir(data, {recursive: true}); await mkdir(reports, {recursive: true});
+    const classification = path.join(data, "phase2-coverage-classifications.json"),
+        trace = path.join(data, "phase2-test-traceability.json"), docx = path.join(reports, "phase2-test-requirements.docx");
+    await writeFile(trace, "published trace"); await writeFile(docx, "published DOCX");
+    const root = await backupPhase2Edit(workspace, "coverage-edit", {coverage_operations: [{source_ref: "a", classification: "requirement"}]}, [classification]);
+    await writeFile(classification, "draft classification"); await writeFile(trace, "failed trace"); await writeFile(docx, "failed DOCX");
+    await restorePublishedPhase2Edit(workspace, root);
+    expect(await readFile(classification, "utf8")).toBe("draft classification");
+    expect(await readFile(trace, "utf8")).toBe("published trace");
+    expect(await readFile(docx, "utf8")).toBe("published DOCX");
+    await restorePhase2Edit(workspace, root);
+    await expect(readFile(classification, "utf8")).rejects.toMatchObject({code: "ENOENT"});
+});

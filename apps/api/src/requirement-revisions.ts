@@ -11,7 +11,7 @@ import {buildPhase2DocumentFromDataDir} from "./phase2-document.js";
 const DATA_FILES = ["chapter1-scope.json", "chapter2-system-overview.json", "hardware-interface-model.json", "functional-test-content.json",
     "functional-other-content.json", "performance-test-content.json", "interface-test-content.json", "reliability-safety-test-content.json",
     "margin-test-content.json", "boundary-test-content.json", "data-processing-test-content.json", "recovery-test-content.json",
-    "strength-test-content.json", "phase2-test-traceability.json", "test-requirements.json"];
+    "strength-test-content.json", "phase2-test-traceability.json", "phase2-coverage-classifications.json", "test-requirements.json"];
 const ALGORITHM = "1.3";
 const DOCUMENT_SECTION_ARTIFACTS = new Set(["chapter1-scope.json", "chapter2-system-overview.json"]);
 const hash = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");

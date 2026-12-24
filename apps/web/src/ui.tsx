@@ -1,5 +1,5 @@
 import {analyzeCases, CaseCoverageButton, CaseDirectory} from "./CaseCoverage";
-import {CoverageButton, CoverageFilter, type Filter, filterTree, indexCoverage, partialHint, symbols} from "./Coverage";
+import {CoverageButton, CoverageFilter, type CoverageOperation, type Filter, filterTree, indexCoverage, partialHint, symbols} from "./Coverage";
 import {dynamicTraceFeedback} from "./dynamicTraceFeedback";
 import {CaseContext, indexCases, type CaseResponse} from "./DynamicCases";
 import {TraceTopology} from "./TraceTopology";
@@ -1037,6 +1037,10 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             requirement_operations: requirementOperations.map(({draft_key: _draftKey, ...operation}) => operation),
             reference_operations: referenceOperations.map(({draft_key: _draftKey, ...operation}) => operation)})
     }), onMutate: () => setSubmissionLocked(true), onSuccess: run => setEditRunId(run.id), onError: error => { setSubmissionLocked(false); message.error(error.message) }});
+    const classifyCoverage = useMutation({mutationFn: (operations: CoverageOperation[]) => api<Phase2EditRun>(`/projects/${id}/phase2-edits/batch`, {
+        method: "POST", body: JSON.stringify({expected_revision: inlineEditor.data?.revision, coverage_operations: operations})
+    }), onMutate: () => {setPublicationSucceeded(false); setSubmissionLocked(true)}, onSuccess: run => setEditRunId(run.id),
+        onError: error => {setSubmissionLocked(false); message.error(error.message)}});
     const uploadInput = useRef<HTMLInputElement>(null);
     const [pendingUpload, setPendingUpload] = useState<{file: File; revision: string}>();
     const [uploadFeedback, uploadFeedbackHolder] = message.useMessage();
@@ -1418,7 +1422,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             }} className="source-tree-title">
                 {node.number && node.number !== "PREAMBLE" ? node.number + " " : ""}{node.title}
                 <b className={"cov-" + (chapter?.status ?? "outside")}
-                    title={!chapter ? "统计范围外" : chapter.status === "partial" ? partialHint : chapter.covered ? "已覆盖" : "未覆盖"}>
+                    title={!chapter ? "统计范围外" : chapter.status === "partial" ? partialHint : chapter.covered ? "已覆盖" : chapter.status === "non_requirement" ? "非需求" : "未覆盖"}>
                     {chapter ? symbols[chapter.status] : "◇"}{chapter?.covered && " " + chapter.requirementIds.length}
                 </b>
             </BrowseLink>;
@@ -1474,7 +1478,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         requestedChapterAvailable = requestedChapter && requirements.some(node => node.nodeType === "section" && node.number === requestedChapter);
     const sourceDirectory = <aside className="tree-pane review-tree-pane"><Typography.Title
         level={5}>源文档目录</Typography.Title>
-        <CoverageFilter directory filter={directoryFilter} setFilter={setDirectoryFilter}
+        <CoverageFilter source directory filter={directoryFilter} setFilter={setDirectoryFilter}
             search={directorySearch} setSearch={setDirectorySearch}
             items={Array.from(coverageIndex.values()).filter(item => item.documentId === documentId)}/>
         {!sourceTree.length && <p>暂无匹配章节</p>}
@@ -1534,7 +1538,8 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 return node ? <BrowseLink to={sourceHref(node.documentId, node.id)}
                     onFollow={() => { setDocumentId(node.documentId); setSource(node.id); setSourceNavigationKey(key => key + 1) }}>{value}</BrowseLink> : value
             }
-            if (column !== 3 || !row.targetIds.length) return value;
+            if (column !== 3) return value;
+            if (!row.targetIds.length) return <span className={"coverage-identifier-status " + (value === "未覆盖" ? "cov-uncovered" : "cov-non_requirement")}>{value === "未覆盖" ? "⚠ 未覆盖" : value}</span>;
             const matches = coverageTargets.get(row.sourceRef);
             const targetLink = (identifier: string) => {
                 const link = matches?.get(identifier);
@@ -1542,7 +1547,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                     onFollow={() => gotoRequirement(link.targetNodeId)}>{identifier}</BrowseLink> : identifier
             };
             return groupConsecutiveCoverageIds(row.targetIds).map(({label, ids}, index) =>
-                <div key={`${label}:${index}`}>{ids.length === 1 ? targetLink(ids[0]) :
+                <div className="coverage-identifier-link" key={`${label}:${index}`}>{ids.length === 1 ? targetLink(ids[0]) :
                     <Popover trigger="click" title="选择需求标识"
                              content={<div className="phase2-coverage-options">
                                  {ids.map(identifier => <div key={identifier}>{targetLink(identifier)}</div>)}
@@ -1837,7 +1842,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                         <CheckCircleFilled/>修改已发布
                     </span>}
 
-                <CoverageButton open={panel === "source"} setOpen={open => setPanel(open ? "source" : undefined)} data={data.data} index={coverageIndex} locate={locateChapter}/>
+                <CoverageButton open={panel === "source"} setOpen={open => setPanel(open ? "source" : undefined)} data={data.data} index={coverageIndex} locate={locateChapter}
+                    onClassify={["ADMIN", "REVIEWER"].includes(currentUser?.role || "") ? operations => classifyCoverage.mutate(operations) : undefined}
+                    classificationDisabled={interactionLocked || generationActive || documentEditing || inlineEditor.isFetching || !inlineEditor.data?.revision || !inlineEditor.data?.upload_available}/>
                 {showCaseCoverage && <CaseCoverageButton analysis={analysis} loading={dynamic.isFetching}
                     open={panel === "cases"} setOpen={open => setPanel(open ? "cases" : undefined)}
                     locate={locateCaseRequirement}/>}

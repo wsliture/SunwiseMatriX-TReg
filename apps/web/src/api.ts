@@ -139,7 +139,7 @@ export type DebugFile = {
 export type CoverageItem = {
     sourceRef: string; documentId: string | null; sourceNodeId: string | null;
     documentName: string; sectionNumber: string; sectionTitle: string;
-    covered: boolean; requirementIds: string[];
+    covered: boolean; requirementIds: string[]; coverageStatus: "covered" | "uncovered" | "non_requirement";
 };
 export type DocumentNode = {
     id: string;
@@ -247,7 +247,7 @@ export type ReviewData = {
     links: TraceLink[];
     phase2Document: { chapters: Phase2Chapter[] };
     requirementCoverage: number;
-    requirementCoverageDetails?: {total: number; covered: number; uncovered: number; items: CoverageItem[]};
+    requirementCoverageDetails?: {total: number; covered: number; uncovered: number; nonRequirement: number; applicable: number; items: CoverageItem[]};
     generation?: {runId: string; status: string; currentStage?: string; completedStages?: string[]; progress: number} | null
 };
 export type ReviewScores = { correctness: number; coverage: number; testability: number };

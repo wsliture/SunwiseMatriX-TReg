@@ -44,8 +44,8 @@ export class TraceabilityService {
             }
         );
         const requirementCoverageDetails = buildCoverage(trace.rows, documents, requirements);
-        const {total, covered} = requirementCoverageDetails;
-        const requirementCoverage = total ? Math.round(10000 * covered / total) / 100 : 0;
+        const {total, covered, applicable} = requirementCoverageDetails;
+        const requirementCoverage = applicable ? Math.round(10000 * covered / applicable) / 100 : total ? 100 : 0;
         const run = project.runs[0];
         const generation = run ? {
             runId: run.id, status: run.status, currentStage: run.currentStage,

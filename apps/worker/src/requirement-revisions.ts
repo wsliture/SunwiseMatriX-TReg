@@ -8,7 +8,7 @@ const DATA_FILES = [
     "functional-test-content.json", "functional-other-content.json", "performance-test-content.json",
     "interface-test-content.json", "reliability-safety-test-content.json", "margin-test-content.json",
     "boundary-test-content.json", "data-processing-test-content.json", "recovery-test-content.json",
-    "strength-test-content.json", "phase2-test-traceability.json", "test-requirements.json"
+    "strength-test-content.json", "phase2-test-traceability.json", "phase2-coverage-classifications.json", "test-requirements.json"
 ];
 
 const sha256 = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");

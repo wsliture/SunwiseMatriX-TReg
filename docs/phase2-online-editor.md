@@ -42,3 +42,13 @@ docker compose logs -f opencode worker api
 如果 runner 异常退出，opencode 容器会以非零状态退出并由 Docker 重启，避免只有 OpenCode 4096 存活而 4097 不可用的假健康状态。
 
 `Phase2EditRun.errorMessage` 记录失败阶段；`backupPath` 指向可人工恢复的备份。
+
+
+## 原始需求章节覆盖分类
+
+- 已覆盖：有有效直接测试需求标识（包含上传覆盖表中可识别的硬件接口标识）；未覆盖：已认定为需求但暂无有效追溯；非需求：初次自动生成无追溯的章节默认归入此类。
+- 覆盖率 = 已覆盖 / (已覆盖 + 未覆盖)，非需求不计入分母；有统计章节但无适用需求时显示 100% 和无适用需求提示，无覆盖表时不显示百分比。
+- 评审员或管理员可在覆盖分析卡片中单项或批量切换未覆盖与非需求。已覆盖章节不允许直接排除；失去最后一条有效追溯后保留需求身份。
+- 分类编辑独立提交至 `POST /projects/:projectId/phase2-edits/batch`，请求包含 `expected_revision` 及 `coverage_operations: [{source_ref, classification}]`，classification 为 `requirement` 或 `non_requirement`。
+- 分类决定写入 `.matrix/data/phase2-coverage-classifications.json`，与发布态 `phase2-test-traceability.json` 分离。Worker 仅执行追溯表与总 DOCX 重建，复用现有版本锁、失败草稿恢复以及快照逻辑；没有模型调用。Word 表格样式保持原样。
+- 上传覆盖表中可识别的“未覆盖”及“非测试需求项”保留分类；有章节但无法识别或匹配标识时按未覆盖处理，若有有效追溯则仍为已覆盖。无法匹配原文章节的表行返回警告。
