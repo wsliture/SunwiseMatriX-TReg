@@ -35,4 +35,4 @@ fi
 echo "导入$ARCH镜像，这可能需要几分钟..."
 docker load -i "$IMAGE_ARCHIVE"
 
-echo "离线安装完成。请编辑 .env 和 data/opencode-config/opencode.json，然后执行 ./start.sh"
+echo "离线安装完成。请编辑 .env 后执行 ./start.sh，再登录Web的设置 → 模型配置。"

@@ -5,8 +5,15 @@ import {useNavigate} from "react-router-dom";
 import {api, type CurrentUser} from "./api";
 
 export type SettingsTab = "password" | "users" | "opencode" | "matrix";
+export function settingsTabsForRole(role?: CurrentUser["role"]): SettingsTab[] {
+    return role === "ADMIN" ? ["password", "users", "opencode", "matrix"] : ["password"];
+}
 
 type MatrixSettingsValues = {callbackBase: string; dynamicTestBase: string};
+type ModelSettings = {url: string; model_name: string; has_api_key: boolean; legacy: boolean};
+type ModelDraft = {url: string; model_name: string; api_key: string | null};
+const emptyModel: ModelDraft = {url: "", model_name: "", api_key: ""};
+const modelDraft = (settings?: ModelSettings): ModelDraft => ({url: settings?.url ?? "", model_name: settings?.model_name ?? "", api_key: ""});
 
 function MatrixSettings() {
     const [form] = Form.useForm<MatrixSettingsValues>();
@@ -30,13 +37,13 @@ function MatrixSettings() {
         <Form.Item name="callbackBase" label="Matrix 回调基地址" extra="用于投递进度和结果。留空会暂停回调。">
             <Input placeholder="http://192.168.4.20:8080/jeecg-boot" disabled={!query.isSuccess || save.isPending}/>
         </Form.Item>
-        <Form.Item name="dynamicTestBase" label="动态测试服务基地址" extra="自动追加 /api/traceability。留空关闭动态用例追溯。">
+        <Form.Item name="dynamicTestBase" label="动态测试服务基地址" extra="用户获取动态测试用例。留空关闭动态用例追溯">
             <Input placeholder="http://matrix.intra:8080" disabled={!query.isSuccess || save.isPending}/>
         </Form.Item>
         {query.error && <Alert type="error" showIcon message={query.error.message}/>}
         {save.error && <Alert type="error" showIcon message={save.error.message}/>}
         {save.isSuccess && <Alert className="opencode-config-feedback" type="success" showIcon closable
-            message="Matrix 对接设置已保存" onClose={() => save.reset()}/>}
+            message="SunwiseMatriX平台配置已保存" onClose={() => save.reset()}/>}
         <Button type="primary" htmlType="submit" loading={save.isPending} disabled={!query.isSuccess}>保存</Button>
     </Form>;
 }
@@ -50,12 +57,12 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
     beforeLeave?: () => boolean
 }) {
     const queryClient = useQueryClient(), navigate = useNavigate(), [passwordForm] = Form.useForm(),
-        [userForm] = Form.useForm(), [configContent, setConfigContent] = useState(""),
-        [savedConfigContent, setSavedConfigContent] = useState<string | null>(null),
-        [configValidationError, setConfigValidationError] = useState<string | null>(null);
+        [userForm] = Form.useForm(), [configDraft, setConfigDraft] = useState<ModelDraft>(emptyModel),
+        [savedConfig, setSavedConfig] = useState<ModelSettings | null>(null);
     const configQuery = useQuery({
         queryKey: ["opencode-config"],
-        queryFn: () => api<{content: string}>("/settings/opencode"),
+        queryFn: () => api<ModelSettings>("/settings/opencode"),
+        refetchOnWindowFocus: false,
         enabled: open && activeTab === "opencode" && user?.role === "ADMIN"
     });
     const changePassword = useMutation({
@@ -81,45 +88,51 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
         }
     });
     const saveConfig = useMutation({
-        mutationFn: () => api<{content: string}>("/settings/opencode", {
-            method: "PUT", body: JSON.stringify({content: configContent})
+        gcTime: 0,
+        mutationFn: () => api<ModelSettings>("/settings/opencode", {
+            method: "PUT", body: JSON.stringify(configDraft)
         }),
         onSuccess: result => {
-            setConfigContent(result.content);
-            setSavedConfigContent(result.content);
-            setConfigValidationError(null);
+            setConfigDraft(modelDraft(result));
+            setSavedConfig(result);
             queryClient.setQueryData(["opencode-config"], result)
         }
     });
+    const testConfig = useMutation({
+        gcTime: 0,
+        mutationFn: () => api<{ok: boolean; tool_call: boolean}>("/settings/opencode/test", {
+            method: "POST", body: JSON.stringify(configDraft)
+        })
+    });
     useEffect(() => {
-        if (typeof configQuery.data?.content === "string") {
-            setConfigContent(configQuery.data.content);
-            setSavedConfigContent(configQuery.data.content)
+        if (open && activeTab === "opencode" && configQuery.data) {
+            setConfigDraft(modelDraft(configQuery.data));
+            setSavedConfig(configQuery.data);
         }
-    }, [configQuery.data?.content]);
-    const configDirty = savedConfigContent !== null && configContent !== savedConfigContent;
+    }, [open, activeTab, configQuery.data]);
+    const configDirty = savedConfig !== null && (configDraft.url !== savedConfig.url ||
+        configDraft.model_name !== savedConfig.model_name || configDraft.api_key !== "");
+    const configBusy = saveConfig.isPending || testConfig.isPending;
+    const configReady = !!savedConfig && !configQuery.isFetching && !configQuery.isError;
+    const validModel = configReady && /^https?:\/\/\S+$/i.test(configDraft.url.trim()) && !!configDraft.model_name.trim();
+    const keepKey = !!savedConfig?.has_api_key && configDraft.url.trim().replace(/\/+$/, "") === savedConfig.url;
     const resetConfigFeedback = () => {
-        setConfigValidationError(null);
-        saveConfig.reset()
+        saveConfig.reset();
+        testConfig.reset();
     };
-    const saveOpenCodeConfig = () => {
-        try {
-            const parsed = JSON.parse(configContent);
-            if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
-                throw new Error("配置根节点必须是JSON对象")
-            }
-        } catch (error) {
-            setConfigValidationError(error instanceof Error ? error.message : "当前内容不是合法JSON");
-            saveConfig.reset();
-            return
-        }
-        setConfigValidationError(null);
-        saveConfig.mutate()
+    const changeConfig = (changes: Partial<ModelDraft>) => {
+        setConfigDraft(current => ({...current, ...changes}));
+        resetConfigFeedback();
     };
     const confirmDiscardConfig = (next: () => void) => {
-        if (saveConfig.isPending) return;
-        if (!configDirty) {
+        if (configBusy) return;
+        const discard = () => {
+            setConfigDraft(modelDraft(savedConfig ?? undefined));
+            resetConfigFeedback();
             next();
+        };
+        if (!configDirty) {
+            discard();
             return
         }
         Modal.confirm({
@@ -128,13 +141,10 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
             okText: "放弃修改",
             cancelText: "继续编辑",
             okButtonProps: {danger: true},
-            onOk: () => {
-                setConfigContent(savedConfigContent || "");
-                resetConfigFeedback();
-                next()
-            }
+            onOk: discard
         })
     };
+    const allowedTabs = settingsTabsForRole(user?.role);
     const items = [{
         key: "password", label: "修改密码", children: <Form form={passwordForm} layout="vertical"
             onFinish={values => {
@@ -150,10 +160,9 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
             {changePassword.error && <Alert type="error" showIcon message={changePassword.error.message}/>}<Button
                 type="primary" htmlType="submit" loading={changePassword.isPending}>修改密码</Button>
         </Form>
-    }, ...(user?.role === "ADMIN" ? [{
+    }, ...(allowedTabs.includes("users") ? [{
         key: "users", label: "添加用户", children: <Form form={userForm} layout="vertical"
             onFinish={values => createUser.mutate({username: values.username.trim(), password: values.password})}>
-            <Alert type="info" showIcon message="新用户将以评审人员身份创建，可使用项目创建、测试需求生成、评审和导出功能。"/>
             <Form.Item name="username" label="用户名" rules={[{required: true, whitespace: true, message: "请输入用户名"},
                 {max: 64, message: "用户名不能超过64个字符"}]}><Input autoComplete="off" placeholder="请输入用户名"/></Form.Item>
             <Form.Item name="password" label="初始密码" rules={[{required: true, message: "请输入初始密码"},
@@ -168,43 +177,50 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
                 type="primary" htmlType="submit" loading={createUser.isPending}>创建用户</Button>
         </Form>
     }, {
-        key: "opencode", label: "OpenCode配置", children: <div><Alert type="warning" showIcon
-            message="配置中可能包含明文API Key，仅管理员可以查看和修改。保存时会自动保留Matrix插件。"/>
-            {configQuery.isLoading ? <Spin/> : <><Input.TextArea className="opencode-config-editor" rows={20}
-                value={configContent} onChange={event => {
-                    setConfigContent(event.target.value);
-                    resetConfigFeedback()
-                }} spellCheck={false}/>
+        key: "opencode", label: "模型配置", children: <div><Alert type="info" showIcon
+            message="配置用于测试需求智能生成的 OpenAI 兼容模型服务。"/>
+            {configQuery.isLoading ? <Spin/> : <><Form layout="vertical" className="model-settings-form" autoComplete="off">
+                <Form.Item label="模型服务地址（URL）" htmlFor="model-settings-url" required>
+                    <Input id="model-settings-url" value={configDraft.url} onChange={event => changeConfig({url: event.target.value})}
+                        disabled={!configReady || configBusy} placeholder="https://api.deepseek.com/v1" maxLength={2048}/>
+                </Form.Item>
+                <Form.Item label="模型名称（Model Name）" htmlFor="model-settings-name" required>
+                    <Input id="model-settings-name" value={configDraft.model_name} onChange={event => changeConfig({model_name: event.target.value})}
+                        disabled={!configReady || configBusy} placeholder="deepseek-chat" maxLength={256}/>
+                </Form.Item>
+                <Form.Item label="API Key" htmlFor="model-settings-key">
+                    <Input.Password id="model-settings-key" value={configDraft.api_key ?? ""} onChange={event => changeConfig({api_key: event.target.value})}
+                        disabled={!configReady || configBusy} autoComplete="new-password" maxLength={4096}
+                        placeholder={configDraft.api_key === null ? "保存后将清除当前密钥" : keepKey ? "已配置，留空保持不变" : "请输入 API Key（可选）"}/>
+                    {keepKey && <Button type="link" size="small" disabled={configBusy} onClick={() => changeConfig({api_key: configDraft.api_key === null ? "" : null})}>
+                        {configDraft.api_key === null ? "撤销清除" : "清除已保存密钥"}
+                    </Button>}
+                </Form.Item>
+            </Form>
                 {configQuery.error && <Alert type="error" showIcon message={configQuery.error.message}/>}
-                {configValidationError && <Alert className="opencode-config-feedback" type="error" showIcon
-                    message="无法保存：JSON格式有误" description={configValidationError}/>}
+                {testConfig.isSuccess && !saveConfig.isPending && <Alert className="opencode-config-feedback" type="success" showIcon
+                    message="模型连接及工具调用测试通过"/>}
+                {testConfig.error && <Alert className="opencode-config-feedback" type="error" showIcon message="模型连接测试失败" description={testConfig.error.message}/>}
                 {saveConfig.isPending && <Alert className="opencode-config-feedback" type="info" showIcon
                     message="正在保存并应用配置"
-                    description="正在等待 OpenCode 服务重新加载并通过健康检查，通常只需数秒，最长可能需要30秒。"/>}
+                    description="正在测试模型、重新加载 OpenCode 并验证配置。失败时将尝试恢复原配置，请勿关闭页面。"/>}
                 {saveConfig.isSuccess && <Alert className="opencode-config-feedback" type="success" showIcon closable
                     message="配置已保存并应用" description="OpenCode 服务已完成重新加载，后续启动的任务将使用新配置。"
                     onClose={() => saveConfig.reset()}/>}
                 {saveConfig.error && <Alert className="opencode-config-feedback" type="error" showIcon
                     message="配置未能成功应用" description={saveConfig.error.message}/>}<div className="opencode-config-actions">
-                    <Space><Button disabled={saveConfig.isPending} onClick={() => {
-                        try {
-                            const formatted = JSON.stringify(JSON.parse(configContent), null, 2) + "\n";
-                            setConfigContent(formatted);
-                            resetConfigFeedback()
-                        } catch (error) {
-                            setConfigValidationError(error instanceof Error ? error.message : "当前内容不是合法JSON")
-                        }
-                    }}>格式化JSON</Button><Button type="primary" loading={saveConfig.isPending}
-                        disabled={!configDirty || configQuery.isError}
-                        onClick={saveOpenCodeConfig}>{saveConfig.isPending ? "正在应用" : "保存并应用"}</Button></Space>
-                    {!saveConfig.isPending && !saveConfig.isSuccess && <Typography.Text type={configDirty ? "warning" : "secondary"}>
+                    <Space><Button disabled={!validModel || configBusy} loading={testConfig.isPending} onClick={() => {saveConfig.reset(); testConfig.mutate()}}>测试连接</Button>
+                    <Button type="primary" loading={saveConfig.isPending}
+                        disabled={!validModel || !configDirty || configBusy}
+                        onClick={() => {testConfig.reset(); saveConfig.mutate()}}>{saveConfig.isPending ? "正在应用" : "保存并应用"}</Button></Space>
+                    {!configBusy && !saveConfig.isSuccess && configReady && <Typography.Text type={configDirty ? "warning" : "secondary"}>
                         {configDirty ? "有未保存的修改" : "当前配置已同步"}
                     </Typography.Text>}
                 </div></>}
         </div>
-    }, {key: "matrix", label: "Matrix 对接", children: open && activeTab === "matrix" ? <MatrixSettings/> : null}] : [])];
-    return <Modal open={open} title="设置" width={760} footer={null} destroyOnHidden
-        closable={!saveConfig.isPending} keyboard={!saveConfig.isPending} maskClosable={!saveConfig.isPending}
+    }, {key: "matrix", label: "SunwiseMatriX平台配置", children: open && activeTab === "matrix" ? <MatrixSettings/> : null}] : [])];
+    return <Modal open={open} title="系统配置" width={760} footer={null} destroyOnHidden
+        closable={!configBusy} keyboard={!configBusy} maskClosable={!configBusy}
         onCancel={() => confirmDiscardConfig(onClose)}>
         <Tabs activeKey={activeTab} onChange={key => confirmDiscardConfig(() => onTabChange(key as SettingsTab))} items={items}/>
     </Modal>

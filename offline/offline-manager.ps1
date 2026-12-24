@@ -342,7 +342,7 @@ try {
       Copy-IfMissing (Join-Path $Base ".env.example") (Join-Path $Base ".env")
       Copy-IfMissing (Join-Path $Base "data/opencode-config/opencode.json.example") (Join-Path $Base "data/opencode-config/opencode.json")
       Invoke-Docker @("load","-i",$Archive)
-      Write-Host "Installation complete. Configure .env and data/opencode-config/opencode.json, then run start.bat."
+      Write-Host "Installation complete. Configure .env, run start.bat, then sign in to the Web UI and open Settings > Model configuration."
     }
     "start" { Start-Services $Base }
     "stop" { Invoke-Compose $Base @("down") }

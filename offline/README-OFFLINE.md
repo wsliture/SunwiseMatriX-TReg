@@ -41,13 +41,14 @@ tar -xf SunwiseMatriX-TReg-amd64-offline.tar.gz
 cd SunwiseMatriX-TReg-amd64-offline
 install.bat
 notepad .env
-notepad data\opencode-config\opencode.json
 start.bat
 status.bat
 logs.bat worker
 stop.bat
 compose.bat ps
 ```
+
+启动后以管理员登录 Web，打开「设置 → 模型配置」，填写 URL、Model Name、API Key，测试连接并保存应用。
 
 Windows 升级：从新版独立解压目录执行 `upgrade.bat "D:\旧部署目录"`。
 仅支持同架构原地升级；旧 ARM64 部署路径及镜像标签继续兼容。升级备份和回滚原则与 Linux 一致，Windows 使用 Docker 容器内 tar 处理持久化数据归档。
@@ -120,7 +121,6 @@ chmod +x install.sh
 
 ```bash
 vi .env
-vi data/opencode-config/opencode.json
 ```
 
 将 `.env` 中所有 `replace-with` 值替换为强密码，并把 `WEB_ORIGIN` 改为服务器实际地址，例如：
@@ -135,11 +135,9 @@ COOKIE_NAME=access_token
 
 离线服务器当前通过HTTP的`8089`端口访问，因此必须保持`COOKIE_SECURE=false`。后续配置HTTPS反向代理后再改为`true`。
 
-在 `opencode.json` 中配置内网Provider、模型和认证方式，并保留：
+启动服务后，以管理员登录 Web，打开「设置 → 模型配置」，填写 OpenAI 兼容 API 基础地址（例如 `http://model.intra:8000/v1`）、模型名称和 API Key（无认证可留空），测试连接并保存应用。模型地址须从 API 与 OpenCode 容器均可达。系统自动维护 `data/opencode-config/opencode.json`、Matrix 插件及重启信号；无需手动编辑 JSON。升级时原有配置保留不变，内置或其他 Provider 需重新填写三个字段才会切换。
 
-```json
-"plugin": ["file:///plugin/dist/index.js"]
-```
+模型需支持 Chat Completions 及工具调用。「测试连接」发送合成探测请求，不会包含项目数据，可能产生少量模型调用费用。配置文件和备份中可能包含密钥，请限制访问权限。
 
 ## 启动与维护
 

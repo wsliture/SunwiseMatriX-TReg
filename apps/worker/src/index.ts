@@ -130,14 +130,24 @@ async function update(runId: string, data: {
 }
 
 async function claim(runId: string, matrixAttempt?: number) {
-    const result = await db.query(`update "Phase2Run" set status=$1,
+    // Coordinate with the API's exclusive model configuration lock. Jobs queued during a reload wait here.
+    const connection = await db.connect();
+    try {
+        await connection.query("BEGIN");
+        await connection.query("SELECT pg_advisory_xact_lock_shared(1836082::bigint)");
+        const result = await connection.query(`update "Phase2Run" set status=$1,
         "startedAt"=coalesce("startedAt",statement_timestamp() AT TIME ZONE 'UTC'),
         "attemptStartedAt"=statement_timestamp() AT TIME ZONE 'UTC',
         "attemptCount"="attemptCount"+1,"finishedAt"=NULL, "opencodeSessionId"=NULL
         ,"currentStage"=CASE WHEN "attemptCount">0 OR "currentStage"='resume_queued' THEN 'resume_check_artifacts' ELSE "currentStage" END
         where id=$2 and status=$3 and ($4::int is null or "attemptCount"=$4) returning id,"attemptCount"`,
         ["RUNNING", runId, "QUEUED", matrixAttempt ?? null]);
-    return result.rowCount === 1 ? Number(result.rows[0].attemptCount) : undefined
+        await connection.query("COMMIT");
+        return result.rowCount === 1 ? Number(result.rows[0].attemptCount) : undefined;
+    } catch (error) {
+        await connection.query("ROLLBACK").catch(() => undefined);
+        throw error;
+    } finally { connection.release(); }
 }
 
 async function finishFailedAttempt(runId: string, message: string, completed: Set<string>, retryQueued: boolean, attempt?: number) {

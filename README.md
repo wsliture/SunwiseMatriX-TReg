@@ -254,13 +254,14 @@ tar -xf SunwiseMatriX-TReg-amd64-offline.tar.gz
 cd SunwiseMatriX-TReg-amd64-offline
 install.bat
 notepad .env
-notepad data\opencode-config\opencode.json
 start.bat
 status.bat
 logs.bat worker
 stop.bat
 compose.bat ps
 ```
+
+启动后以管理员登录 Web，通过「设置 → 模型配置」配置模型服务，无需编辑 JSON 文件。
 
 Windows 升级：从新版独立解压目录执行 `upgrade.bat "D:\旧部署目录"`。
 仅支持同架构原地升级；旧 ARM64 部署路径及镜像标签继续兼容。升级备份和回滚原则与 Linux 一致，Windows 使用 Docker 容器内 tar 处理持久化数据归档。
@@ -328,16 +329,15 @@ chmod +x install.sh
 ./install.sh
 ```
 
-编辑 `.env`，将 `WEB_ORIGIN` 设置为服务器实际地址和端口，例如 `http://192.168.1.100:8089`，并替换全部默认密码。随后配置内网模型并启动：
+编辑 `.env`，将 `WEB_ORIGIN` 设置为服务器实际地址和端口，例如 `http://192.168.1.100:8089`，并替换全部默认密码。随后启动：
 
 ```bash
 vi .env
-vi data/opencode-config/opencode.json
 ./start.sh
 ./status.sh
 ```
 
-浏览器访问 `http://服务器IP:8089`。ARM离线配置只发布 `8089:80`，API、PostgreSQL、Redis和OpenCode不映射宿主机端口。
+浏览器访问 `http://服务器IP:8089`，以管理员登录后打开「设置 → 模型配置」，填写模型服务地址、模型名称及 API Key，测试连接并保存。ARM离线配置只发布 `8089:80`，API、PostgreSQL、Redis和OpenCode不映射宿主机端口。
 
 ### 3. 离线服务运维
 
@@ -447,17 +447,21 @@ Reviewer可以填写修改建议。评分按可评估章节独立保存，不对
 
 输入当前密码和新密码。修改成功后所有刷新令牌会被撤销，当前会话退出，需要使用新密码重新登录。
 
-#### OpenCode配置
+#### 模型配置
 
-可以直接编辑共享卷中的 `opencode.json`，用于修改Provider、模型及其配置。保存时系统会：
+管理员在「设置 → 模型配置」中填写三个字段：
 
-1. 校验内容为合法JSON对象。
-2. 自动保留Matrix插件 `file:///plugin/dist/index.js`。
-3. 拒绝在Phase 2任务排队或运行期间保存。
-4. 原子写入配置并自动重启OpenCode子进程。
-5. 等待OpenCode健康恢复后返回成功。
+| 字段 | 示例 | 说明 |
+| --- | --- | --- |
+| URL | `https://api.deepseek.com/v1` | OpenAI Chat Completions 兼容 API 基础地址，不含 `/chat/completions`；内网地址必须从 API 与 OpenCode 容器均可访问 |
+| Model Name | `deepseek-chat` | 服务提供的实际模型 ID，支持含 `/` 的模型名称 |
+| API Key | `sk-...` | 无认证服务可留空；同一地址留空保留原密钥，换地址不复用，可显式清除 |
 
-配置中可能包含明文API Key，仅管理员可访问；不要将密钥复制到日志、截图或Git仓库。
+「测试连接」使用不含业务资料的最小工具调用请求校验模型，可能产生少量模型调用费用。「保存并应用」会再次验证模型，保留 Matrix 插件与非模型配置，在 OpenCode 1.18.18 的配置中生成 `matrix-custom`（`@ai-sdk/openai-compatible`）Provider，并将 `model` 与 `small_model` 指向该模型。新模型缺乏上下文元数据时采用 32768 context / 4096 output 的运行默认值，而非模型实际能力保证；同地址同模型已有的有效限制会保留。超过该默认范围的专项配置由运维人员调整底层模型限制。
+
+保存时拒绝已有排队或运行中的 Phase 2 任务，应用期间新启动的任务等待配置锁。系统原子写入共享卷中的 `opencode.json`、重启 OpenCode 子进程并检查模型是否注册；应用失败时自动尝试恢复原配置。旧内置 Provider、不兼容的高级配置在首次保存前仍然生效，不会在升级时自动覆盖。
+
+API 不返回已保存的明文密钥，配置文件及离线备份仍可能包含密钥，须限制文件权限并避免提交到 Git。使用 HTTPS 的管理入口保护输入的凭据。
 
 ## 关键环境变量
 
@@ -515,10 +519,11 @@ docker compose logs -f worker opencode
 
 重点检查OpenCode是否监听 `4096`、Provider密钥是否有效、Worker与OpenCode认证是否一致，以及是否存在旧任务。
 
-### OpenCode配置保存失败
+### 模型配置保存失败
 
 - 有 `QUEUED` 或 `RUNNING` 的Phase 2任务时，必须先终止任务。
-- JSON必须是对象，不能是数组或纯文本。
+- 检查模型 API 基础地址、模型名称、密钥和 Tool Calling 兼容性。不要将容器内的 `localhost` 误认为宿主机地址。
+- 应用失败时系统会尝试恢复旧配置；若恢复检查也失败，联系管理员处理。
 - 查看 `docker compose logs -f opencode api` 获取重启错误。
 
 ### Docker Hub或npm连接失败

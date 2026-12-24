@@ -1,18 +1,10 @@
-import {BadRequestException, ConflictException, Controller, ForbiddenException, Get, Post, Put, Req, Body} from "@nestjs/common";
+import {BadRequestException, ConflictException, Controller, ForbiddenException, Get, Header, Post, Put, Req, Body} from "@nestjs/common";
 import {Prisma} from "@prisma/client";
 import {hash} from "argon2";
 import {PrismaService} from "./prisma.js";
-import {mkdir, readFile, rename, writeFile} from "node:fs/promises";
-import path from "node:path";
-import {randomUUID} from "node:crypto";
-
 import {normalizeDynamicTestBase, normalizeMatrixAddress} from "./matrix-settings.js";
-
-const configDirectory = process.env.OPENCODE_CONFIG_DIR || "/opencode-config";
-const configPath = path.join(configDirectory, "opencode.json");
-const restartPath = path.join(configDirectory, ".restart-request");
-const appliedPath = path.join(configDirectory, ".restart-applied");
-const matrixPlugin = "file:///plugin/dist/index.js";
+import {buildModelConfig, MODEL_CONFIG_LOCK, ModelConfigStore, parseConfig, probeModel, readModelSettings,
+    resolveModelConnection, type ModelSettingsInput} from "./opencode-settings.js";
 
 function requireAdmin(request: any) {
     if (request.user?.role !== "ADMIN") throw new ForbiddenException("仅管理员可以修改系统设置")
@@ -27,20 +19,9 @@ export function validateNewUser(body: { username?: string; password?: string }) 
     return {username, password}
 }
 
-async function healthy() {
-    const auth = Buffer.from(`${process.env.OPENCODE_USERNAME || "opencode"}:${process.env.OPENCODE_PASSWORD || ""}`).toString("base64");
-    try {
-        const response = await fetch(`${process.env.OPENCODE_URL || "http://opencode:4096"}/global/health`, {
-            headers: {Authorization: `Basic ${auth}`}, signal: AbortSignal.timeout(2000)
-        });
-        return response.ok
-    } catch {
-        return false
-    }
-}
-
 @Controller("settings")
 export class SettingsController {
+    private readonly modelConfig = new ModelConfigStore();
     constructor(private db: PrismaService) {
     }
 
@@ -93,41 +74,32 @@ export class SettingsController {
         }
     }
 
-    @Get("opencode") async getOpenCode(@Req() request: any) {
+    @Get("opencode") @Header("Cache-Control", "no-store") async getOpenCode(@Req() request: any) {
         requireAdmin(request);
-        return {content: await readFile(configPath, "utf8")}
+        return readModelSettings(parseConfig(await this.modelConfig.read()));
     }
 
-    @Put("opencode") async updateOpenCode(@Req() request: any, @Body() body: { content?: string }) {
+    @Post("opencode/test") async testOpenCode(@Req() request: any, @Body() body: ModelSettingsInput) {
         requireAdmin(request);
-        if (await this.db.phase2Run.count({where: {status: {in: ["QUEUED", "RUNNING"]}}})) {
-            throw new ConflictException("存在正在排队或运行的测试需求生成任务，请先终止任务")
-        }
-        let value: Record<string, unknown>;
-        try {
-            value = JSON.parse(body.content || "")
-        } catch {
-            throw new BadRequestException("OpenCode配置不是合法JSON")
-        }
-        if (!value || Array.isArray(value) || typeof value !== "object") throw new BadRequestException("OpenCode配置必须是JSON对象");
-        const plugins = Array.isArray(value.plugin) ? value.plugin.filter(item => typeof item === "string") : [];
-        if (!plugins.includes(matrixPlugin)) plugins.push(matrixPlugin);
-        value.plugin = plugins;
-        const content = JSON.stringify(value, null, 2) + "\n", token = randomUUID();
-        await mkdir(configDirectory, {recursive: true});
-        const temporary = `${configPath}.${token}.tmp`;
-        await writeFile(temporary, content, {encoding: "utf8", mode: 0o600});
-        await rename(temporary, configPath);
-        await writeFile(restartPath, token, "utf8");
-        await this.db.auditLog.create({data: {
-            userId: request.user.id, action: "OPENCODE_CONFIG_CHANGED", resourceType: "SystemSetting", resourceId: "opencode"
-        }});
-        const deadline = Date.now() + 30000;
-        while (Date.now() < deadline) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            const applied = await readFile(appliedPath, "utf8").catch(() => "");
-            if (applied.trim() === token && await healthy()) return {content}
-        }
-        throw new ConflictException("配置已保存，但OpenCode服务未能在30秒内恢复，请检查服务日志")
+        return probeModel(resolveModelConnection(parseConfig(await this.modelConfig.read()), body));
+    }
+
+    @Put("opencode") async updateOpenCode(@Req() request: any, @Body() body: ModelSettingsInput) {
+        requireAdmin(request);
+        return this.db.$transaction(async tx => {
+            const [lock] = await tx.$queryRaw<{locked: boolean}[]>`SELECT pg_try_advisory_xact_lock(${MODEL_CONFIG_LOCK}::bigint) AS locked`;
+            if (!lock?.locked) throw new ConflictException("模型配置正在应用或生成任务正在启动，请稍后重试");
+            if (await tx.phase2Run.count({where: {status: {in: ["QUEUED", "RUNNING"]}}})) {
+                throw new ConflictException("存在正在排队或运行的测试需求生成任务，请先终止任务");
+            }
+            const previous = await this.modelConfig.read(), config = parseConfig(previous);
+            const connection = resolveModelConnection(config, body);
+            await probeModel(connection);
+            const next = buildModelConfig(config, connection);
+            await this.modelConfig.apply(previous, next, () => tx.auditLog.create({data: {
+                userId: request.user.id, action: "OPENCODE_CONFIG_CHANGED", resourceType: "SystemSetting", resourceId: "opencode"
+            }}));
+            return readModelSettings(next);
+        }, {timeout: 120000});
     }
 }
