@@ -1,3 +1,6 @@
+import {ProjectsPage} from "./ProjectsPage";
+import {SettingsPage} from "./SettingsPage";
+import {eventText} from "./runEventText";
 import {analyzeCases, CaseCoverageButton, CaseDirectory} from "./CaseCoverage";
 import {CoverageButton, CoverageFilter, type CoverageOperation, type Filter, filterTree, indexCoverage, partialHint, symbols} from "./Coverage";
 import {dynamicTraceFeedback} from "./dynamicTraceFeedback";
@@ -157,159 +160,9 @@ function Shell({children, projectName, backTooltip, backTo, backLabel = "返回�
         actions={actions} beforeLeave={beforeLeave} projectName={projectName} backTooltip={backTooltip}/>}{children}</Layout>
 }
 
-const projectArchiveHint = "上传仅包含DOCX源文档的ZIP压缩包";
-const projectHeadingHint = '所有的DOCX文档标题的样式都必须改为 "标题1", "标题2", "标题N"';
-
-function Projects() {
-    const [params, setParams] = useSearchParams();
-    const search = (params.get("q") || "").trim();
-    const rawPage = params.get("page") || "1";
-    const parsedPage = Number(rawPage);
-    const page = /^\d+$/.test(rawPage) && Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
-    const [searchInput, setSearchInput] = useState(search);
-    const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    useEffect(() => {
-        setSearchInput(search);
-        return () => clearTimeout(searchTimer.current);
-    }, [search]);
-    const listHref = (pathname: string, targetPage: number) => pageHref(pathname, {
-        q: search || undefined, page: targetPage > 1 ? String(targetPage) : undefined
-    });
-    const administrator = useQueryClient().getQueryData<CurrentUser>(["me"])?.role === "ADMIN";
-    const [pendingProject, setPendingProject] = useState<{name: string; file: File} | null>(null);
-    const creatingProject = useRef(false);
-    const qc = useQueryClient(), query = useQuery({
-        queryKey: ["projects", search, page],
-        queryFn: ({signal}) => api<ProjectListPage>(listHref("/projects/list", page), {signal}),
-        refetchOnWindowFocus: "always",
-        refetchInterval: query => projectsNeedPolling(query.state.data?.items) ? 3000 : false
-    }), [open, setOpen] = useState(false), [archiveFile, setArchiveFile] = useState<File | null>(null),
-        [createForm] = Form.useForm(), upload = useMutation({
-        mutationFn: async ({name, file}: { name: string; file: File }) => {
-            const form = new FormData();
-            form.append("name", name);
-            form.append("file", file);
-            return api<Project>("/projects", {method: "POST", body: form})
-        }, onSuccess: p => {
-            setPendingProject(null);
-            setOpen(false);
-            setArchiveFile(null);
-            createForm.resetFields();
-            qc.invalidateQueries({queryKey: ["projects"]});
-            message.success("项目创建完成");
-            location.href = `/projects/${p.id}`
-        }
-    }), remove = useMutation({
-        mutationFn: (id: string) => api<{ id: string }>(`/projects/${id}`, {method: "DELETE"}),
-        onSuccess: () => {
-            qc.invalidateQueries({queryKey: ["projects"]});
-            message.success("项目已删除")
-        },
-        onError: error => message.error(error.message)
-    });
-    const resolvedPage = query.data?.page;
-    useEffect(() => {
-        if (resolvedPage !== undefined && resolvedPage !== page) {
-            setParams({...(search ? {q: search} : {}), ...(resolvedPage > 1 ? {page: String(resolvedPage)} : {})}, {replace: true});
-        }
-    }, [page, resolvedPage, search, setParams]);
-    return <Shell><Content className="page"><Space
-        wrap style={{width: "100%", justifyContent: "space-between"}}><Typography.Title level={3}>项目列表</Typography.Title>
-        <Space wrap><Input aria-label="搜索项目名称" placeholder="搜索项目名称" prefix={<SearchOutlined/>} allowClear
-            value={searchInput} onChange={event => {
-                const value = event.target.value;
-                setSearchInput(value);
-                clearTimeout(searchTimer.current);
-                const next = value.trim();
-                if (next === search) return;
-                const submit = () => setParams(next ? {q: next} : {}, {replace: true});
-                if (next) searchTimer.current = setTimeout(submit, 300);
-                else submit();
-            }}/>
-        <Button type="primary" icon={<PlusOutlined/>} onClick={() => setOpen(true)}>新建项目</Button></Space></Space>
-        {query.isPending && <Spin/>}
-        {query.isError && <Alert showIcon type="error" message="加载项目失败"
-            action={<Button size="small" onClick={() => void query.refetch()}>重试</Button>}/>}
-        {query.data?.total === 0 && <Empty description={search ? "没有匹配的项目" : "暂无项目"}/>}
-        <Row gutter={[16, 16]}>{query.data?.items.map(p => <Col xs={24} md={12} xl={8} key={p.id}><Card hoverable className="project-link-card" title={<BrowseLink className="project-card-link" to={listHref(`/projects/${p.id}`, query.data.page)}>{p.name}</BrowseLink>}
-                                                                                             extra={<div
-                                                                                                 data-project-action
-                                                                                                 onClick={event => event.stopPropagation()}>
-                                                                                                 <Space><Status
-                                                                                                     value={p.status}/>{administrator && <Popconfirm
-                                                                                                     title="删除项目"
-                                                                                                     description="将永久删除项目、源文档、生成工件和评审记录，是否继续？"
-                                                                                                     okText="删除"
-                                                                                                     cancelText="取消"
-                                                                                                     okButtonProps={{danger: true}}
-                                                                                                     onConfirm={() => remove.mutate(p.id)}><Button
-                                                                                                     danger type="text"
-                                                                                                     icon={
-                                                                                                         <DeleteOutlined/>}
-                                                                                                     loading={remove.isPending && remove.variables === p.id}
-                                                                                                     onClick={event => event.stopPropagation()}/></Popconfirm>}</Space>
-                                                                                             </div>}>
-        <p>创建时间：{localMinute(p.createdAt)}</p><ProjectActivity activity={p.currentActivity}/></Card></Col>)}</Row>
-        {query.data && <Space wrap style={{width: "100%", justifyContent: "flex-end", marginTop: 16}}>
-            <Typography.Text type="secondary">共 {query.data.total} 个项目</Typography.Text>
-            {query.data.total > query.data.pageSize && <Pagination current={query.data.page}
-                pageSize={query.data.pageSize} total={query.data.total} showSizeChanger={false}
-                onChange={next => setParams(listHref("", next))}/>}
-        </Space>}
-        <Modal open={open} title="新建项目"
-        okText="创建项目" cancelText="取消" confirmLoading={upload.isPending}
-        okButtonProps={{disabled: !!pendingProject}} cancelButtonProps={{disabled: upload.isPending}}
-        closable={!upload.isPending} maskClosable={!upload.isPending} keyboard={!upload.isPending}
-        onCancel={() => {
-            if (creatingProject.current) return;
-            setPendingProject(null);
-            setOpen(false);
-            setArchiveFile(null);
-            upload.reset();
-            createForm.resetFields()
-        }} onOk={() => createForm.submit()}><Form form={createForm} layout="vertical" onFinish={values => {
-        if (pendingProject || creatingProject.current) return;
-        if (!archiveFile) return message.error("请选择源文档ZIP压缩包");
-        setPendingProject({name: values.name.trim(), file: archiveFile})
-    }}><Form.Item name="name" label="项目名称" rules={[{required: true, whitespace: true, message: "请输入项目名称"},
-        {max: 100, message: "项目名称不能超过100个字符"}]}><Input placeholder="请输入项目名称"/></Form.Item>
-        <Form.Item label="源文档压缩包" required><Upload.Dragger accept=".zip" maxCount={1}
-            beforeUpload={file => {
-                setArchiveFile(file);
-                return false
-            }} onRemove={() => setArchiveFile(null)}><p><FileZipOutlined className="upload-icon"/></p>
-            <p>{projectArchiveHint}</p><p className="upload-hint project-heading-hint">{projectHeadingHint}</p>
-        </Upload.Dragger></Form.Item></Form>{upload.error && <Alert type="error" showIcon message={upload.error.message}/>}</Modal>
-        <Modal open={!!pendingProject} title="创建项目确认" okText="确认" cancelText="取消"
-            confirmLoading={upload.isPending} cancelButtonProps={{disabled: upload.isPending}}
-            closable={!upload.isPending} maskClosable={false} keyboard={!upload.isPending}
-            onCancel={() => {
-                if (!creatingProject.current) setPendingProject(null)
-            }} onOk={async () => {
-                if (!pendingProject || creatingProject.current) return;
-                creatingProject.current = true;
-                try {
-                    await upload.mutateAsync(pendingProject)
-                } catch {
-                    setPendingProject(null)
-                } finally {
-                    creatingProject.current = false
-                }
-            }}>
-            <p>{projectArchiveHint}</p>
-            <p className="project-heading-hint">{projectHeadingHint}</p>
-        </Modal></Content></Shell>
-}
-
 function Status({value}: { value: string }) {
     const presentation = PROJECT_STATUS[value], tag = <Tag color={presentation?.color || "default"}>{presentation?.label || "未知状态"}</Tag>;
     return presentation ? tag : <Tooltip title={`内部状态：${value}`}>{tag}</Tooltip>
-}
-
-function ProjectActivity({activity}: {activity?: CurrentActivity | null}) {
-    const presentation = activityPresentation(activity);
-    return <><p>{presentation.text}</p><Progress percent={presentation.percent}
-        status={presentation.progressStatus} strokeColor={presentation.strokeColor}/></>
 }
 
 const CHAPTERS = [
@@ -327,30 +180,6 @@ const CHAPTERS = [
     ["4.9：强度测试", "finalize_strength_test_content", "strength-test-content.json", "4.9"],
     ["测试需求追溯关系", "generate_phase2_traceability", "phase2-test-traceability.json", "6"]
 ] as const;
-
-function eventText(item: RunEvent) {
-    const mode = String(item.payload.mode || ""), stage = stageName(mode, item.payload.batchIndex);
-    if (item.type === "run.queued") return "任务已进入执行队列";
-    if (item.type === "run.started") return `Worker已开始第${Number(item.payload.attempt || 1)}次执行`;
-    if (item.type === "run.resumed") return item.payload.reason ? `已继续生成测试需求：${String(item.payload.reason)}` : "已继续生成测试需求";
-    if (item.type === "run.attempt_failed") return `第${Number(item.payload.attempt || 1)}次执行失败：${item.payload.stage ? `${stageName(String(item.payload.stage))}；原因：${String(item.payload.reason || item.payload.message || "未知错误")}` : String(item.payload.message || "未知错误")}`;
-    if (item.type === "run.retry_queued") return `已自动安排第${Number(item.payload.attempt || 1)}次执行`;
-    if (item.type === "run.auto_retry_changed") return item.payload.enabled ? "已开启失败自动重试" : "已关闭失败自动重试";
-    if (item.type === "model.selected") return `使用模型：${String(item.payload.name || item.payload.model || "OpenCode当前配置模型")}`;
-    if (item.type === "session.created") return "OpenCode会话创建成功";
-    if (item.type === "command.started") return "已提交测试需求生成命令";
-    if (item.type === "stage.running") return `开始：${stage}`;
-    if (item.type === "stage.completed") {
-        const {warnings, skippedCount: skipped} = runWarningDetails(item.payload);
-        const warningCount = warnings.length;
-        const detail = [warningCount ? `${warningCount}条容错警告` : "", skipped ? `跳过${skipped}项` : ""].filter(Boolean).join("，");
-        return `完成：${stage}${detail ? `（${detail}）` : ""}`
-    }
-    if (item.type === "run.succeeded") return "测试需求生成完成";
-    if (item.type === "run.cancelled") return "用户已终止测试需求生成";
-    if (item.type === "run.failed") return `生成失败：${String(item.payload.message || "未知错误")}`;
-    return item.type
-}
 
 function RunMetrics({run}: {run?: Phase2Run}) {
     const [, setTick] = useState(0);
@@ -599,7 +428,7 @@ function ProjectPage() {
         }
     }, [debugOpen]);
     useEffect(() => { if (projectParams.has("debugFile")) setDebugOpen(true) }, [projectParams]);
-    const projectListHref = pageHref("/", {q: projectParams.get("q") || undefined, page: projectParams.get("page") || undefined});
+    const projectListHref = pageHref("/", {q: projectParams.get("q") || undefined, page: projectParams.get("page") || undefined, status: projectParams.get("status") || undefined, view: projectParams.get("view") || undefined});
     if (query.isLoading) return <Shell backTo={projectListHref} backLabel="返回项目列表"><Spin/></Shell>;
     if (query.error) {
         return <Shell backTo={projectListHref} backLabel="返回项目列表"><Content className="page"><Alert type="warning" showIcon
@@ -2153,7 +1982,8 @@ function AuthenticatedApp() {
     const projectAccess = Boolean(me.data || guest);
     return <ProjectIdentity.Provider value={guest}><Routes>
         <Route path="/login" element={<Login/>}/>
-        <Route path="/" element={me.data ? <Projects/> : <Navigate to="/login"/>}/>
+        <Route path="/" element={me.data ? <ProjectsPage/> : <Navigate to="/login"/>}/>
+        <Route path="/settings" element={me.data ? <SettingsPage/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id" element={projectAccess ? <ProjectPage/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id/review" element={projectAccess ? <Review/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id/requirement-diff"

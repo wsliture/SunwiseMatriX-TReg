@@ -423,8 +423,9 @@ export async function indexProject(db: Pool, projectId: string, workspace: strin
     const client = await db.connect();
     try {
         await client.query("begin");
-        const projectLock = await client.query('select id from "Project" where id=$1 for update', [projectId]);
+        const projectLock = await client.query('select id,"workspacePath" from "Project" where id=$1 for update', [projectId]);
         if (!projectLock.rowCount) throw new Error(`无法索引不存在的项目：${projectId}`);
+        if (projectLock.rows[0]?.workspacePath && projectLock.rows[0].workspacePath !== workspace) throw new Error("项目源文档版本已改变，拒绝索引旧工作区");
         if (!options.skipDocuments) await indexDocuments(client, projectId, workspace);
         await indexRequirements(client, projectId, workspace, renames);
         await client.query("commit")
@@ -441,8 +442,9 @@ export async function indexAvailableRequirements(db: Pool, projectId: string, wo
     const client = await db.connect();
     try {
         await client.query("begin");
-        const projectLock = await client.query('select id from "Project" where id=$1 for update', [projectId]);
+        const projectLock = await client.query('select id,"workspacePath" from "Project" where id=$1 for update', [projectId]);
         if (!projectLock.rowCount) throw new Error(`无法索引不存在的项目：${projectId}`);
+        if (projectLock.rows[0]?.workspacePath && projectLock.rows[0].workspacePath !== workspace) throw new Error("项目源文档版本已改变，拒绝索引旧工作区");
         await indexRequirements(client, projectId, workspace, renames);
         await client.query("commit")
     } catch (error) {

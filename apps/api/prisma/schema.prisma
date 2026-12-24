@@ -50,6 +50,7 @@ model Project {
   source ProjectSource @default(MANUAL)
   status ProjectStatus @default(IMPORTING)
   workspacePath String @unique
+  sourceVersion Int @default(1)
   missingArtifacts Json?
   documents Document[]
   testRequirementNodes TestRequirementNode[]
@@ -164,6 +165,7 @@ model TraceLink {
   @@index([projectId,targetNodeId])
 }
 model Phase2Run {
+  sourceVersion Int @default(1)
   id String @id @default(cuid())
   createdAt DateTime @default(now())
   projectId String

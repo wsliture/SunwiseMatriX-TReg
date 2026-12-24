@@ -21,7 +21,8 @@ export class TraceabilityService {
             runs: {...(runId ? {where: {id: runId}} : {}), orderBy: [{createdAt: "desc"}, {id: "desc"}], take: 1}
         }});
         if (!project) throw new NotFoundException("项目不存在");
-        if (runId && !project.runs.length) throw new NotFoundException("该项目不存在指定运行");
+        const run = project.runs.find(item => item.sourceVersion === project.sourceVersion);
+        if (runId && !run) throw new NotFoundException("该项目当前源文档版本不存在指定运行");
         const [documents, requirements, links] = await Promise.all([
             this.db.document.findMany({
                 where: {projectId},
@@ -46,7 +47,6 @@ export class TraceabilityService {
         const requirementCoverageDetails = buildCoverage(trace.rows, documents, requirements);
         const {total, covered, applicable} = requirementCoverageDetails;
         const requirementCoverage = applicable ? Math.round(10000 * covered / applicable) / 100 : total ? 100 : 0;
-        const run = project.runs[0];
         const generation = run ? {
             runId: run.id, status: run.status, currentStage: run.currentStage,
             completedStages: run.completedStages, progress: run.progress

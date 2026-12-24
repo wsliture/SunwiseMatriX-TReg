@@ -48,13 +48,14 @@ function MatrixSettings() {
     </Form>;
 }
 
-export function SettingsModal({open, activeTab, user, onTabChange, onClose, beforeLeave}: {
+export function SettingsModal({open, activeTab, user, onTabChange, onClose, beforeLeave, inline = false, onNavigationGuard}: {
     open: boolean;
     activeTab: SettingsTab;
     user?: CurrentUser;
     onTabChange: (tab: SettingsTab) => void;
     onClose: () => void;
-    beforeLeave?: () => boolean
+    beforeLeave?: () => boolean;
+    inline?: boolean; onNavigationGuard?: (guard: () => boolean) => void
 }) {
     const queryClient = useQueryClient(), navigate = useNavigate(), [passwordForm] = Form.useForm(),
         [userForm] = Form.useForm(), [configDraft, setConfigDraft] = useState<ModelDraft>(emptyModel),
@@ -113,6 +114,11 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
     const configDirty = savedConfig !== null && (configDraft.url !== savedConfig.url ||
         configDraft.model_name !== savedConfig.model_name || configDraft.api_key !== "");
     const configBusy = saveConfig.isPending || testConfig.isPending;
+    useEffect(() => {
+        if (!inline || !onNavigationGuard) return;
+        onNavigationGuard(() => !configBusy && (!configDirty || window.confirm("放弃未保存的配置修改？")));
+        return () => onNavigationGuard(() => true);
+    }, [inline, onNavigationGuard, configDirty, configBusy]);
     const configReady = !!savedConfig && !configQuery.isFetching && !configQuery.isError;
     const validModel = configReady && /^https?:\/\/\S+$/i.test(configDraft.url.trim()) && !!configDraft.model_name.trim();
     const keepKey = !!savedConfig?.has_api_key && configDraft.url.trim().replace(/\/+$/, "") === savedConfig.url;
@@ -219,6 +225,7 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
                 </div></>}
         </div>
     }, {key: "matrix", label: "SunwiseMatriX平台配置", children: open && activeTab === "matrix" ? <MatrixSettings/> : null}] : [])];
+    if (inline) return <Tabs activeKey={activeTab} onChange={key => confirmDiscardConfig(() => onTabChange(key as SettingsTab))} items={items}/>;
     return <Modal open={open} title="系统配置" width={760} footer={null} destroyOnHidden
         closable={!configBusy} keyboard={!configBusy} maskClosable={!configBusy}
         onCancel={() => confirmDiscardConfig(onClose)}>

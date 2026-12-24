@@ -1,0 +1,54 @@
+import {describe, expect, it} from "vitest";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import {MemoryRouter} from "react-router-dom";
+import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
+import {ProjectsPage, projectCoverageText, type DashboardProject} from "../src/ProjectsPage";
+import {projectHeadingHint} from "../src/ProjectEditorModal";
+import {eventLevel} from "../src/ExecutionLogDrawer";
+
+describe("project dashboard presentation", () => {
+    it("preserves the highlighted DOCX heading requirement for the shared create/edit form", () => {
+        expect(projectHeadingHint).toBe('所有的DOCX文档标题的样式都必须改为 "标题1", "标题2", "标题N"');
+    });
+    it("does not misrepresent missing coverage as zero", () => {
+        const base = {coverage: null, dashboardStatus: "PENDING", currentActivity: null} as DashboardProject;
+        expect(projectCoverageText(base)).toBe("—");
+        expect(projectCoverageText({...base, coverage: 0})).toBe("0.0%");
+        expect(projectCoverageText({...base, coverage: 92.5})).toBe("92.5%");
+        expect(projectCoverageText({...base, dashboardStatus: "QUEUED", currentActivity: {type: "GENERATION", status: "QUEUED", progress: 0}})).toBe("—");
+        expect(projectCoverageText({...base, dashboardStatus: "CANCELLED", currentActivity: {type: "GENERATION", status: "CANCELLED", progress: 63}})).toBe("—");
+        expect(projectCoverageText({...base, dashboardStatus: "RUNNING", currentActivity: {type: "GENERATION", status: "RUNNING", progress: 63}})).toBe("待统计");
+    });
+    it("renders a native stretched card link without nesting action buttons or changing list navigation", () => {
+        const qc = new QueryClient();
+        qc.setQueryData(["me"], {id: "admin", username: "admin", role: "ADMIN"});
+        const project: DashboardProject = {
+            id: "p1", name: "Matrix 联调项目", source: "MANUAL", sourceVersion: 1, status: "READY_FOR_REVIEW",
+            dashboardStatus: "SUCCEEDED", createdAt: "2026-12-07T07:48:49Z", updatedAt: "2026-12-07T07:48:49Z",
+            currentActivity: null, latestRun: null, hasHistory: true, requirementCount: 200, coverage: 100
+        };
+        qc.setQueryData(["projects", "dashboard", "Matrix", "SUCCEEDED", 2], {
+            items: [project], total: 7, page: 2, pageSize: 6,
+            statistics: {total: 7, running: 0, completed: 7, stopped: 0, failed: 0}
+        });
+        const render = (view: string) => renderToStaticMarkup(createElement(QueryClientProvider, {client: qc},
+            createElement(MemoryRouter, {initialEntries: ["/?q=Matrix&status=SUCCEEDED&page=2" + view]}, createElement(ProjectsPage))));
+        try {
+            const card = render("");
+            expect(card).toContain('class="browse-link dashboard-project-name dashboard-project-card-link"');
+            expect(card).toMatch(/<a[^>]+href="\/projects\/p1\?q=Matrix&amp;status=SUCCEEDED&amp;page=2"[^>]*>Matrix 联调项目<\/a>/);
+            expect(card).toMatch(/<button[^>]*>[\s\S]*?执行日志[\s\S]*?<\/button>/);
+            expect(card).not.toMatch(/<a[^>]*dashboard-project-card-link[^>]*>[^<]*<button/);
+            const list = render("&view=list");
+            expect(list).not.toContain("dashboard-project-card-link");
+            expect(list).toContain('href="/projects/p1?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;view=list"');
+        } finally {qc.clear();}
+    });
+    it("classifies execution log event levels", () => {
+        const event = {id: "1", createdAt: "", payload: {}, type: "run.started"};
+        expect(eventLevel(event)).toBe("INFO");
+        expect(eventLevel({...event, type: "run.warning"})).toBe("WARN");
+        expect(eventLevel({...event, type: "run.failed"})).toBe("ERROR");
+    });
+});

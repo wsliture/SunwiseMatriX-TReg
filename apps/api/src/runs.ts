@@ -55,20 +55,26 @@ export class RunsService {
     async create(projectId: string, autoRetry = true) {
         const run = await this.db.$transaction(async tx => {
             await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId} FOR UPDATE`;
+            const project = await tx.project.findUniqueOrThrow({where: {id: projectId}});
+            if (project.status === "IMPORTING") throw new ConflictException("源文档正在建立索引，请稍后执行");
             const active = await tx.phase2Run.findFirst({where: {projectId, status: {in: ["QUEUED", "RUNNING"]}}});
             if (active) throw new ConflictException("该项目已有Phase 2任务");
             const edit = await tx.phase2EditRun.findFirst({where: {projectId, status: {in: ["QUEUED", "RUNNING"]}}});
             if (edit) throw new ConflictException("该项目正在编辑重建");
-            const created = await tx.phase2Run.create({data: {projectId, autoRetry}});
+            const created = await tx.phase2Run.create({data: {projectId, autoRetry, sourceVersion: project.sourceVersion}});
             await tx.project.update({where: {id: projectId}, data: {status: "GENERATING"}});
             await tx.runEvent.create({data: {runId: created.id, type: "run.queued", payload: {projectId}}});
             return created;
         });
-        await queue.add("matrix-phase2", {runId: run.id, projectId}, {
-            jobId: run.id,
-            removeOnComplete: 100,
-            removeOnFail: 100
-        });
+        try {
+            await queue.add("matrix-phase2", {runId: run.id, projectId}, {jobId: run.id, removeOnComplete: 100, removeOnFail: 100});
+        } catch (error) {
+            await this.db.$transaction([
+                this.db.phase2Run.update({where: {id: run.id}, data: {status: "FAILED", finishedAt: new Date(), errorMessage: "任务入队失败"}}),
+                this.db.project.update({where: {id: projectId}, data: {status: "FAILED"}})
+            ]);
+            throw error;
+        }
         return this.get(run.id)
     }
 
@@ -80,20 +86,27 @@ export class RunsService {
         if (!(run.status === "FAILED" || run.status === "CANCELLED")) {
             throw new ConflictException("只有失败或已终止的任务可以继续")
         }
-        const active = await this.db.phase2Run.findFirst({where: {
+        await this.db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${run.projectId} FOR UPDATE`;
+        const project = await tx.project.findUniqueOrThrow({where: {id: run.projectId}});
+        if (project.sourceVersion !== run.sourceVersion || project.status === "IMPORTING")
+            throw new ConflictException("源文档已变化或正在索引，请启动新的执行任务");
+        const active = await tx.phase2Run.findFirst({where: {
             projectId: run.projectId, status: {in: ["QUEUED", "RUNNING"]}
         }});
         if (active) throw new ConflictException("该项目已有Phase 2任务");
-        const edit = await this.db.phase2EditRun.findFirst({where: {
+        const edit = await tx.phase2EditRun.findFirst({where: {
             projectId: run.projectId, status: {in: ["QUEUED", "RUNNING"]}
         }});
         if (edit) throw new ConflictException("该项目正在编辑重建");
-        await this.db.phase2Run.update({where: {id}, data: {
+        const updated = await tx.phase2Run.updateMany({where: {id, status: {in: ["FAILED", "CANCELLED"]}}, data: {
             status: "QUEUED", finishedAt: null, errorMessage: null, opencodeSessionId: null,
             currentStage: "resume_queued"
         }});
-        await this.db.project.update({where: {id: run.projectId}, data: {status: "GENERATING"}});
-        await this.db.runEvent.create({data: {runId: id, type: "run.resumed", payload: {manual: true}}});
+        if (!updated.count) throw new ConflictException("任务状态已变化");
+        await tx.project.update({where: {id: run.projectId}, data: {status: "GENERATING"}});
+        await tx.runEvent.create({data: {runId: id, type: "run.resumed", payload: {manual: true}}});
+        });
         try {
             await queue.add("matrix-phase2-resume", {runId: id, projectId: run.projectId}, {
                 jobId: `${id}-resume-${Date.now()}`, removeOnComplete: 100, removeOnFail: 100

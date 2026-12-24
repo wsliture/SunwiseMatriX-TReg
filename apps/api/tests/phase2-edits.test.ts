@@ -14,7 +14,7 @@ function editingFixture(workspacePath = "/fixture") {
         $queryRaw: vi.fn(),
         phase2Run: {findFirst: vi.fn()},
         phase2EditRun: {create, findFirst: vi.fn()},
-        project: {update: vi.fn()},
+        project: {update: vi.fn(), findUniqueOrThrow: vi.fn(async () => ({workspacePath}))},
         auditLog: {create: vi.fn()}
     };
     const db = {

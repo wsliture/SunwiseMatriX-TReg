@@ -92,6 +92,9 @@ export class Phase2EditsService {
             identity: this.runnerIdentity(node)};
         const run = await this.db.$transaction(async tx => {
             await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId} FOR UPDATE`;
+            const currentProject = await tx.project.findUniqueOrThrow({where: {id: projectId}});
+            if (currentProject.workspacePath !== project.workspacePath || currentProject.status === "IMPORTING")
+                throw new ConflictException("项目源文档已变化或正在导入，请刷新后重试");
             const activeGeneration = await tx.phase2Run.findFirst({where: {projectId, status: {in: ["QUEUED", "RUNNING"]}}});
             if (activeGeneration) throw new ConflictException("该项目已有生成任务");
             if (await tx.phase2EditRun.findFirst({where: unfinishedEdit(projectId)})) throw new ConflictException("该项目已有编辑任务");
@@ -184,6 +187,9 @@ export class Phase2EditsService {
             expected_artifact_revisions: body.expected_artifact_revisions, generation_mode: generationMode};
         const run = await this.db.$transaction(async tx => {
             await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId} FOR UPDATE`;
+            const currentProject = await tx.project.findUniqueOrThrow({where: {id: projectId}});
+            if (currentProject.workspacePath !== project.workspacePath || currentProject.status === "IMPORTING")
+                throw new ConflictException("项目源文档已变化或正在导入，请刷新后重试");
             const activeGeneration = await tx.phase2Run.findFirst({where: {projectId, status: {in: ["QUEUED", "RUNNING"]}}});
             if (activeGeneration?.id !== generation?.id || activeGeneration?.currentStage === "resume_queued") {
                 throw new ConflictException("生成任务状态已变化，请刷新后重试");
@@ -244,6 +250,9 @@ export class Phase2EditsService {
             await runner("/v1/phase2/editor/validate-upload", request);
             const run = await this.db.$transaction(async tx => {
                 await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId} FOR UPDATE`;
+                const currentProject = await tx.project.findUniqueOrThrow({where: {id: projectId}});
+                if (currentProject.workspacePath !== project.workspacePath || currentProject.status === "IMPORTING")
+                    throw new ConflictException("项目源文档已变化或正在导入，请刷新后重试");
                 const [generation, edit] = await Promise.all([
                     tx.phase2Run.findFirst({where: {projectId, status: {in: ["QUEUED", "RUNNING"]}}}),
                     tx.phase2EditRun.findFirst({where: unfinishedEdit(projectId)})
@@ -284,11 +293,19 @@ export class Phase2EditsService {
         if (run.status !== "FAILED" || !run.savedAt || !run.applyResult) throw new ConflictException("只有已保存编辑稿且发布失败的任务可以重试");
         const active = await this.db.phase2EditRun.findFirst({where: {projectId: run.projectId, status: {in: ["QUEUED", "RUNNING"]}}});
         if (active) throw new ConflictException("该项目已有编辑重建任务");
-        await this.db.$transaction([
-            this.db.phase2EditRun.update({where: {id}, data: {status: "QUEUED", currentStage: "resume_publish", progress: 0,
+        await this.db.$transaction(async tx => {
+            await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${run.projectId} FOR UPDATE`;
+            const current = await tx.project.findUniqueOrThrow({where: {id: run.projectId}});
+            if ((run.request as {directory?: string}).directory !== current.workspacePath || current.status === "IMPORTING")
+                throw new ConflictException("该编辑任务属于旧源文档版本或项目正在导入");
+            if (await tx.phase2EditRun.findFirst({where: {projectId: run.projectId, status: {in: ["QUEUED", "RUNNING"]}}}))
+                throw new ConflictException("该项目已有编辑重建任务");
+            await Promise.all([
+                tx.phase2EditRun.update({where: {id}, data: {status: "QUEUED", currentStage: "resume_publish", progress: 0,
                 errorMessage: null, finishedAt: null, publishedAt: null, draftStatus: "SAVED"}}),
-            this.db.project.update({where: {id: run.projectId}, data: {status: "REBUILDING"}})
-        ]);
+                tx.project.update({where: {id: run.projectId}, data: {status: "REBUILDING"}})
+            ]);
+        });
         await queue.add("phase2-edit-retry", {editRunId: id, rebuildOnly: true}, {jobId: `${id}-retry-${Date.now()}`, removeOnComplete: 100, removeOnFail: 100});
         return {...await this.db.phase2EditRun.findUniqueOrThrow({where: {id}}), publicationStatus: "QUEUED" as const}
     }
@@ -299,10 +316,18 @@ export class Phase2EditsService {
         if (run.status !== "FAILED" || run.draftStatus !== "PUBLISH_FAILED" || !run.backupPath) throw new ConflictException("只有发布失败且保留了编辑稿的任务可以放弃");
         const active = await this.db.phase2EditRun.findFirst({where: {projectId: run.projectId, status: {in: ["QUEUED", "RUNNING"]}}});
         if (active) throw new ConflictException("该项目已有编辑重建任务");
-        await this.db.$transaction([
-            this.db.phase2EditRun.update({where: {id}, data: {status: "QUEUED", currentStage: "discard_draft", progress: 0, errorMessage: null, finishedAt: null}}),
-            this.db.project.update({where: {id: run.projectId}, data: {status: "REBUILDING"}})
-        ]);
+        await this.db.$transaction(async tx => {
+            await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${run.projectId} FOR UPDATE`;
+            const current = await tx.project.findUniqueOrThrow({where: {id: run.projectId}});
+            if ((run.request as {directory?: string}).directory !== current.workspacePath || current.status === "IMPORTING")
+                throw new ConflictException("该编辑任务属于旧源文档版本或项目正在导入");
+            if (await tx.phase2EditRun.findFirst({where: {projectId: run.projectId, status: {in: ["QUEUED", "RUNNING"]}}}))
+                throw new ConflictException("该项目已有编辑重建任务");
+            await Promise.all([
+                tx.phase2EditRun.update({where: {id}, data: {status: "QUEUED", currentStage: "discard_draft", progress: 0, errorMessage: null, finishedAt: null}}),
+                tx.project.update({where: {id: run.projectId}, data: {status: "REBUILDING"}})
+            ]);
+        });
         await queue.add("phase2-edit-discard", {editRunId: id, discardDraft: true}, {jobId: `${id}-discard-${Date.now()}`, removeOnComplete: 100, removeOnFail: 100});
         return {...await this.db.phase2EditRun.findUniqueOrThrow({where: {id}}), publicationStatus: "QUEUED" as const}
     }

@@ -427,7 +427,11 @@ new Worker("phase2", async job => {
         const matrixSummary = matrixAttempt === undefined ? undefined : await loadPlanningSummary(db, p.id, p.workspacePath);
         if (await cancelled(runId)) return {cancelled: true};
         failureStage = "保存Phase 2基线版本";
-        const baseline: any = await createRequirementRevision(db, {projectId: p.id, workspace: p.workspacePath, kind: "GENERATED_BASELINE"});
+        const revisionScope = await db.query('select p."sourceVersion", exists(select 1 from "RequirementRevision" rv where rv."projectId"=p.id and rv.status=\'PUBLISHED\') as "hasBaseline" from "Project" p where p.id=$1', [p.id]);
+        const sourceVersion = Number(revisionScope.rows[0]?.sourceVersion || 1);
+        const kind = sourceVersion > 1 && revisionScope.rows[0]?.hasBaseline ? "PUBLISHED" : "GENERATED_BASELINE";
+        const baseline: any = await createRequirementRevision(db, {projectId: p.id, workspace: p.workspacePath, kind,
+            ...(kind === "PUBLISHED" ? {versionName: `源文档版本 ${sourceVersion} 重新生成`, sourceRevision: `source-${sourceVersion}`} : {})});
         generatedBaselineId = baseline.revisionId || "";
         const completedRun = await update(runId, {status: "SUCCEEDED", progress: 100, stage: "finalize_phase2_document", completed, error: "", matrixSummary,
             attempt: matrixAttempt === undefined ? undefined : attempt});
@@ -496,8 +500,15 @@ new Worker("phase2", async job => {
 }).on("error", error => console.error("Phase2 worker error", error));
 
 new Worker("document-index", async job => {
-    const {projectId, workspacePath} = job.data as { projectId: string; workspacePath: string };
-    await indexProject(db, projectId, workspacePath);
+    const {projectId, workspacePath, sourceVersion} = job.data as { projectId: string; workspacePath: string; sourceVersion?: number };
+    try {
+        await indexProject(db, projectId, workspacePath);
+        if (sourceVersion !== undefined) await db.query('update "Project" set status=\'PENDING_GENERATION\',"updatedAt"=now() where id=$1 and "workspacePath"=$2 and "sourceVersion"=$3 and status=\'IMPORTING\'', [projectId, workspacePath, sourceVersion]);
+    } catch (error) {
+        if (sourceVersion !== undefined && job.attemptsMade + 1 >= (job.opts.attempts || 1))
+            await db.query('update "Project" set status=\'FAILED\',"updatedAt"=now() where id=$1 and "workspacePath"=$2 and "sourceVersion"=$3 and status=\'IMPORTING\'', [projectId, workspacePath, sourceVersion]);
+        throw error;
+    }
     return {ok: true}
 }, {connection, concurrency: 2}).on("error", error => console.error("Document index worker error", error));
 
