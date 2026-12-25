@@ -3,6 +3,8 @@ import ReactDOM from "react-dom/client";
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
 import {BrowserRouter} from "react-router-dom";
 import {ConfigProvider, type ThemeConfig} from "antd";
+// Ant Design 5 static APIs (Modal.confirm, message, notification) need React 19 rendering support.
+import "@ant-design/v5-patch-for-react-19";
 import "antd/dist/reset.css";
 import "./style.css";
 import {App} from "./ui";
