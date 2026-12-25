@@ -2,6 +2,7 @@ import {Button, Form, Input, Alert} from "antd";
 import {ArrowRightOutlined, CheckOutlined, FileTextOutlined, LockOutlined, UserOutlined} from "@ant-design/icons";
 import {useMutation, useQueryClient} from "@tanstack/react-query";
 import {useLocation, useNavigate} from "react-router-dom";
+import {useLayoutEffect} from "react";
 import {api, resetSessionExpiredNotification, type CurrentUser} from "./api";
 import {safeReturnTo} from "./sessionNavigation";
 import sunwiseLogo from "./assets/sunwise-logo.svg";
@@ -39,6 +40,11 @@ function LoginWorkflow() {
 
 export function Login() {
     const nav = useNavigate(), location = useLocation(), qc = useQueryClient();
+    useLayoutEffect(() => {
+        const root = document.documentElement;
+        root.classList.add("login-active");
+        return () => root.classList.remove("login-active");
+    }, []);
     const login = useMutation({
         mutationFn: (values: LoginCredentials) => api<CurrentUser>("/auth/login", {method: "POST", body: JSON.stringify(values)}),
         onSuccess: user => {
@@ -48,7 +54,7 @@ export function Login() {
         }
     });
 
-    return <div className="login-page">
+    return <div className="login-viewport"><div className="login-page">
         <header className="login-brand"><img src={sunwiseLogo} alt="轩宇信息 SUNWISE INFO"/></header>
         <main className="login-layout">
             <section className="login-intro" aria-label="产品介绍">
@@ -89,5 +95,5 @@ export function Login() {
             </section>
         </main>
         <footer className="login-copyright">© 2026-2027 北京轩宇信息技术有限公司 版权所有</footer>
-    </div>;
+    </div></div>;
 }
