@@ -92,12 +92,12 @@ describe("project dashboard to workbench navigation", () => {
         expect(projectListHref(filters)).toBe(cleanList);
     });
 
-    it("retains the old detail destination and return-to-progress behavior", () => {
+    it("retains the overview destination and returns to the project list from all entry points", () => {
         expect(projectDetailHref("p1", filters)).toBe("/projects/p1" + cleanList.substring(1));
         expect(workbenchBackNavigation("p1", filters)).toMatchObject({
-            backTo: projectDetailHref("p1", filters), backLabel: "返回生成进度"
+            backTo: cleanList, backLabel: "返回项目列表"
         });
-        expect(workbenchBackNavigation("p1", new URLSearchParams()).backTo).toBe("/projects/p1");
+        expect(workbenchBackNavigation("p1", new URLSearchParams()).backTo).toBe("/");
     });
 
     it("keeps dashboard context while excluding selection and revision parameters", () => {

@@ -1,5 +1,5 @@
 import {useSearchParams} from "react-router-dom";
-import {BrowseLink, pageHref} from "./navigation";
+import {BrowseLink, pageHref, projectListParams} from "./navigation";
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import {json} from "@codemirror/lang-json";
@@ -146,7 +146,7 @@ export function DebugFilesPanel({projectId, running, onDirtyChange}: {
             description="保存或删除可能与 Agent 同时写入文件；系统会检测版本冲突，但操作仍可能影响当前流程。"/>}
         <div className="debug-files-body">
             <div className="debug-files-tree">{tree.isLoading ? <Spin/> : tree.error ? <Alert type="error" message={tree.error.message}/> :
-                tree.data?.children.length ? <Tree showLine blockNode treeData={treeData(tree.data.children, node => <BrowseLink className="debug-file-link" to={pageHref(`/projects/${projectId}`, {debugFile: node.path})} beforeLeave={() => node.path === selectedPath || !dirty || window.confirm("当前文件有未保存的修改，切换文件将丢失这些修改，是否继续？")}>{node.name}</BrowseLink>)} selectedKeys={selectedPath ? [selectedPath] : []}
+                tree.data?.children.length ? <Tree showLine blockNode treeData={treeData(tree.data.children, node => <BrowseLink className="debug-file-link" to={pageHref(`/projects/${encodeURIComponent(projectId)}/generation`, {...projectListParams(params), debugFile: node.path})} beforeLeave={() => node.path === selectedPath || !dirty || window.confirm("当前文件有未保存的修改，切换文件将丢失这些修改，是否继续？")}>{node.name}</BrowseLink>)} selectedKeys={selectedPath ? [selectedPath] : []}
                     onSelect={keys => keys[0] && choose(String(keys[0]))}/> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="项目目录为空"/>}</div>
             <div className="debug-file-editor">{!selectedPath ? <Empty description="请选择文件"/> : file.isLoading ? <Spin/> : file.error ? <Alert type="error" message={file.error.message}/> : info && <>
                 <div className="debug-file-toolbar"><div className="debug-file-title"><Typography.Text strong title={info.path}>{info.path}</Typography.Text>

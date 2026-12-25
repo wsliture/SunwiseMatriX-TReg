@@ -12,7 +12,7 @@ import {MatrixNavigation, type RequirementRequest} from "./matrixNavigation";
 import {useContext} from "react";
 import {ProjectIdentity} from "./projectIdentity";
 import {useProjectPageTitle} from "./projectPageTitle";
-import {BrowseButton, BrowseLink, pageHref, projectListHref, projectListParams, reviewHref, resolveReviewLocation, workbenchBackNavigation, workbenchOriginParams} from "./navigation";
+import {BrowseButton, BrowseLink, pageHref, projectDetailHref, projectGenerationHref, projectListParams, reviewHref, resolveReviewLocation, revisionHistoryHref} from "./navigation";
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {
@@ -61,6 +61,7 @@ import {
     DownOutlined,
     EllipsisOutlined,
     InfoCircleOutlined,
+    HistoryOutlined,
     EditOutlined,
     EyeOutlined,
     SaveOutlined,
@@ -116,6 +117,9 @@ import {useTraceStore} from "./traceStore";
 import {DebugFilesPanel} from "./DebugFilesPanel";
 import {activityPresentation, phase2RunButtonLabel, PROJECT_STATUS, projectsNeedPolling, reviewSummaryText, stageName} from "./projectPresentation";
 import {AppHeader} from "./AppHeader";
+import {ProjectWorkbenchFrame} from "./ProjectLayout";
+import {ProjectOverview} from "./ProjectOverview";
+import {RequirementUploadModal} from "./RequirementUploadModal";
 import {isExpansionKey, isTerminalRunStatus, mergeRunEvents, runWarningDetails, toggleExpandedEvent} from "./runLogDetails";
 
 const {Content, Sider} = Layout;
@@ -158,6 +162,11 @@ function SessionExpired({onLogin}: {onLogin: () => void}) {
 function Shell({children, projectName, backTooltip, backTo, backLabel = "返回项目", actions, beforeLeave, hideHeader = false, className = ""}: { children: React.ReactNode; projectName?: string; backTooltip?: string; backTo?: string; backLabel?: string; actions?: React.ReactNode; beforeLeave?: () => boolean; hideHeader?: boolean; className?: string }) {
     return <Layout className={`shell ${className}`}>{!hideHeader && <AppHeader backTo={backTo} backLabel={backLabel}
         actions={actions} beforeLeave={beforeLeave} projectName={projectName} backTooltip={backTooltip}/>}{children}</Layout>
+}
+
+function ProjectOverviewRoute() {
+    const {id = ""} = useParams(), [params] = useSearchParams();
+    return params.has("debugFile") ? <Navigate replace to={pageHref(projectGenerationHref(id, new URLSearchParams()), {...projectListParams(params), debugFile: params.get("debugFile") || undefined})}/> : <ProjectOverview/>;
 }
 
 function Status({value}: { value: string }) {
@@ -428,14 +437,14 @@ function ProjectPage() {
         }
     }, [debugOpen]);
     useEffect(() => { if (projectParams.has("debugFile")) setDebugOpen(true) }, [projectParams]);
-    const listBackHref = projectListHref(projectParams), listParams = projectListParams(projectParams);
-    if (query.isLoading) return <Shell backTo={listBackHref} backLabel="返回项目列表"><Spin/></Shell>;
+    const listBackHref = projectDetailHref(id, projectParams), listParams = projectListParams(projectParams);
+    if (query.isLoading) return <Shell backTo={listBackHref} backLabel="返回项目概览"><Spin/></Shell>;
     if (query.error) {
-        return <Shell backTo={listBackHref} backLabel="返回项目列表"><Content className="page"><Alert type="warning" showIcon
+        return <Shell backTo={listBackHref} backLabel="返回项目概览"><Content className="page"><Alert type="warning" showIcon
                                                        message="项目不存在或已被删除"
                                                        description={query.error.message}/></Content></Shell>
     }
-    if (!query.data) return <Shell backTo={listBackHref} backLabel="返回项目列表"><Spin/></Shell>;
+    if (!query.data) return <Shell backTo={listBackHref} backLabel="返回项目概览"><Spin/></Shell>;
     const p = query.data, latest = p.runs[0];
     const running = latest?.status === "RUNNING" || latest?.status === "QUEUED";
     const matrixManaged = Boolean(latest && latest.id === p.matrixRunId);
@@ -454,7 +463,7 @@ function ProjectPage() {
         }}>{debugOpen ? "关闭调试模式" : "调试模式"}</Button>}</Space><ChapterStatus project={p} run={latest} beforeLeave={confirmDebugLeave} listParams={listParams}/>
         {p.status === "READY_FOR_REVIEW" && <div className="project-workbench-entry">
             <div><b>{reviewSummaryText(p.reviewSummary)}</b>
-                <span>可查看、编辑、评审、执行变更分析并导出第三方测试需求</span></div>
+                <span>可查看、编辑、评审、查看修订历史并导出第三方测试需求</span></div>
             <BrowseButton type="primary" to={reviewHref(id, listParams)} beforeLeave={confirmDebugLeave}>打开测试需求工作台</BrowseButton>
         </div>}
         <Card title="Phase 2测试需求生成"><Progress percent={latest?.progress || 0}
@@ -487,7 +496,7 @@ function ProjectPage() {
                                                                                                        onEvents={() => qc.invalidateQueries({queryKey: ["project", id]})}/>
         </Card></Content>;
     return <Shell className={debugOpen && user?.role === "ADMIN" ? "project-debug-shell" : ""}
-                  backTo={listBackHref} backLabel="返回项目列表" beforeLeave={confirmDebugLeave}>{debugOpen && user?.role === "ADMIN" ? <Splitter className="project-debug-splitter">
+                  backTo={listBackHref} backLabel="返回项目概览" beforeLeave={confirmDebugLeave}>{debugOpen && user?.role === "ADMIN" ? <Splitter className="project-debug-splitter">
         <Splitter.Panel min="38%" defaultSize="66%">{detail}</Splitter.Panel>
         <Splitter.Panel min={420} collapsible><DebugFilesPanel projectId={id} running={running} onDirtyChange={setDebugDirty}/></Splitter.Panel>
     </Splitter> : detail}</Shell>
@@ -848,8 +857,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         method: "POST", body: JSON.stringify({expected_revision: inlineEditor.data?.revision, coverage_operations: operations})
     }), onMutate: () => {setPublicationSucceeded(false); setSubmissionLocked(true)}, onSuccess: run => setEditRunId(run.id),
         onError: error => {setSubmissionLocked(false); message.error(error.message)}});
-    const uploadInput = useRef<HTMLInputElement>(null);
-    const [pendingUpload, setPendingUpload] = useState<{file: File; revision: string}>();
+    const [uploadRevision, setUploadRevision] = useState<string>();
     const [uploadFeedback, uploadFeedbackHolder] = message.useMessage();
     const uploadRequirements = useMutation({
         mutationFn: ({file, revision}: {file: File; revision: string}) => {
@@ -859,7 +867,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             return api<Phase2EditRun>(`/projects/${id}/phase2-edits/upload`, {method: "POST", body})
         },
         onMutate: () => { setPublicationSucceeded(false); setSubmissionLocked(true) },
-        onSuccess: run => setEditRunId(run.id),
+        onSuccess: run => {setEditRunId(run.id); setUploadRevision(undefined)},
         onError: error => { setSubmissionLocked(false); uploadFeedback.error(error.message) }
     });
     const retryPublication = useMutation({mutationFn: () => api<Phase2EditRun>(`/phase2-edit-runs/${editRunId}/retry`, {method: "POST"}),
@@ -1271,10 +1279,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         const timer = setTimeout(clear, 2600);
         return () => {clearTimeout(timer); clear()};
     }, [requirementNavigation]);
-    const backNavigation = workbenchBackNavigation(id, searchParams);
     if (data.isLoading) return <Spin fullscreen/>;
-    if (data.error) return <Shell {...backNavigation} hideHeader={embedded}><Alert type="error" message="评审数据加载失败"
-                                                                    description={data.error.message}/></Shell>;
+    if (data.error) return <ProjectWorkbenchFrame projectId={id} embedded={embedded || Boolean(matrixRun)}><Alert type="error" message="评审数据加载失败"
+                                                                    description={data.error.message}/></ProjectWorkbenchFrame>;
     const generationTail = generationActive ? <div className="phase2-generation-tail" role="status" aria-live="polite">
             <Spin size="small"/><span>后续章节仍在生成 · {generation?.currentStage ? stageName(generation.currentStage) : "任务启动中"}</span>
         </div> : generation?.status === "FAILED" || generation?.status === "CANCELLED" ?
@@ -1591,20 +1598,10 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                     disabled={interactionLocked || inlineEditor.isLoading} loading={inlineEditor.isLoading}
                     onClick={() => { setPublicationSucceeded(false); setEditorDrafts({}); setDraftExpectedRevision(inlineEditor.data?.revision);
                         setDraftExpectedArtifactRevisions(inlineEditor.data?.artifact_revisions); setDocumentEditing(true) }}>编辑文档</Button>
-            <input ref={uploadInput} type="file" accept=".docx" hidden onChange={event => {
-                const file = event.currentTarget.files?.[0], revision = inlineEditor.data?.revision;
-                event.currentTarget.value = "";
-                if (!file || !revision) return;
-                if (!/\.docx$/i.test(file.name) || file.size > 32 * 1024 * 1024) {
-                    void uploadFeedback.error("请选择 32 MiB 以内的 DOCX 文件");
-                    return
-                }
-                setPendingUpload({file, revision})
-            }}/>
             <Button icon={<UploadOutlined/>} aria-label="上传需求文档" loading={uploadRequirements.isPending}
                     disabled={interactionLocked || generationActive || documentEditing || requirementsDownloadUnavailable ||
                         !inlineEditor.data?.upload_available || !inlineEditor.data.revision || !["ADMIN", "REVIEWER"].includes(currentUser?.role || "")}
-                    onClick={() => uploadInput.current?.click()}>上传需求文档</Button>
+                    onClick={() => setUploadRevision(inlineEditor.data?.revision)}>上传需求文档</Button>
             <Tooltip title={requirementsDownloadUnavailable ? "需求文档尚未生成，请完成生成流程后再下载" : "下载第三方测试需求 DOCX"}><Button icon={<DownloadOutlined/>}
                     disabled={interactionLocked || generationActive || requirementsDownloadUnavailable} loading={downloadRequirements.isPending}
                     onClick={() => downloadRequirements.mutate()}>下载需求文档</Button></Tooltip>
@@ -1615,7 +1612,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 disabled: interactionLocked || generationActive,
                 onClick: () => { setPendingAttention(false); setReviewCenterOpen(true) }
             }]), {
-                key: "diff", label: <BrowseLink to={pageHref(`/projects/${encodeURIComponent(id)}/requirement-diff`, workbenchOriginParams(searchParams))} disabled={interactionLocked || generationActive}>变更分析</BrowseLink>, disabled: interactionLocked || generationActive
+                key: "diff", icon: <HistoryOutlined/>, label: <BrowseLink to={revisionHistoryHref(id, searchParams)} disabled={interactionLocked || generationActive || ["IMPORTING", "REBUILDING"].includes(data.data?.project.status || "")}>修订历史</BrowseLink>, disabled: interactionLocked || generationActive || ["IMPORTING", "REBUILDING"].includes(data.data?.project.status || ""), onClick: () => navigate(revisionHistoryHref(id, searchParams))
             }]}}><Button icon={<EllipsisOutlined/>} disabled={interactionLocked} aria-label="更多操作"/></Dropdown>
         </> : <>
             <Button disabled={interactionLocked} onClick={() => { stopEditActivity(); clearEditingDraft() }}>放弃修改</Button>
@@ -1625,7 +1622,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         </>}</Space>
     </div>;
     const confirmLeavingEditor = () => !documentEditing || window.confirm("有表单仍未提交，确定要离开当前页面吗？");
-    return <Shell projectName={data.data?.project.name} className="review-shell" hideHeader={embedded} {...backNavigation} beforeLeave={confirmLeavingEditor}>{reviewMessageContext}
+    return <ProjectWorkbenchFrame projectId={id} projectName={data.data?.project.name} status={data.data?.project.status} runStatus={generation?.status} embedded={embedded} historyDisabled={interactionLocked || generationActive} beforeLeave={confirmLeavingEditor}>{reviewMessageContext}
         {requestedChapter && !validRequestedChapter && <Alert className="phase2-generation-banner" type="warning" showIcon
             message="无法识别指定的测试需求章节" description="已显示当前可用的第一个章节。"/>}
         {requestedChapter && validRequestedChapter && !requestedChapterAvailable && <Alert className="phase2-generation-banner" type="info" showIcon
@@ -1634,8 +1631,8 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         {generationActive && <Alert className="phase2-generation-banner" type="info" showIcon
             message="测试需求仍在生成，当前内容会持续更新"
             description={generationFinalizing ? "正在汇总最终文档，暂时无法保存修改。" :
-                isMatrix ? "已完成章节可以查看和编辑，下载与变更分析将在生成完成后开放。" :
-                    "已完成章节可以查看和编辑，评审、下载与变更分析将在生成完成后开放。"}/>}<Layout className="review trace-review">
+                isMatrix ? "已完成章节可以查看和编辑，下载与修订历史将在生成完成后开放。" :
+                    "已完成章节可以查看和编辑，评审、下载与修订历史将在生成完成后开放。"}/>}<Layout className="review trace-review">
         <div className="workbench-summary">
             <div className="workbench-summary-copy"><strong>原始输入与测试需求双向追溯对比</strong>
                 <span>测试需求 <b>{requirementItems.length}</b> 项 · 关联动态用例 <b className="workbench-green">{dynamic.isFetching ? "…" : dynamic.isError ? "—" : cases.count}</b> 个</span>
@@ -1835,14 +1832,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 <p>表格编号和系统引用会自动更新。手写的表号将保留原文，请确认已核对。</p>}
         </Modal>
         {uploadFeedbackHolder}
-        <Modal open={Boolean(pendingUpload)} title="覆盖当前测试需求文档？" okText="上传并覆盖" cancelText="取消"
-               onCancel={() => setPendingUpload(undefined)} onOk={() => {
-                   if (!pendingUpload) return;
-                   uploadRequirements.mutate(pendingUpload);
-                   setPendingUpload(undefined)
-               }}>
-            旧版可在历史版本中查看。上传稿缺失的非功能章节会清空，原文追溯关系会根据上传稿中的覆盖表重新建立。
-        </Modal>
+        {uploadRevision && <RequirementUploadModal open disabled={interactionLocked || generationActive || documentEditing || requirementsDownloadUnavailable ||
+            !inlineEditor.data?.upload_available || uploadRevision !== inlineEditor.data.revision || !["ADMIN", "REVIEWER"].includes(currentUser?.role || "")}
+            loading={uploadRequirements.isPending} onCancel={() => setUploadRevision(undefined)} onConfirm={file => uploadRequirements.mutate({file, revision: uploadRevision})}/>}
         {editRun.isError && <Alert type="error" showIcon message="无法获取重建状态" description={editRun.error.message}
             action={<Button size="small" loading={editRun.isFetching} onClick={() => void editRun.refetch()}>刷新状态</Button>}/>}
         {editRun.data?.status === "FAILED" && !failedDraft && <Alert type="error" showIcon message="保存并重建失败"
@@ -1912,7 +1904,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                     </div>)}
                 </section>)}</div> : <Empty description="没有符合条件的评审项"/>}
         </Drawer>
-    </Layout></Shell>
+    </Layout></ProjectWorkbenchFrame>
 }
 
 function Evaluation({scores, setScores, comment, setComment}: {
@@ -1953,7 +1945,7 @@ function AuthenticatedApp() {
     const [expiredPath, setExpiredPath] = useState<string>();
     const me = useQuery({queryKey: ["me"], queryFn: () => api<CurrentUser>("/auth/me"), retry: false,
         staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false});
-    const projectId = /^\/projects\/([^/]+)(?:\/(?:review|requirement-diff))?\/?$/.exec(location.pathname)?.[1];
+    const projectId = /^\/projects\/([^/]+)(?:\/(?:review|requirement-diff|generation))?\/?$/.exec(location.pathname)?.[1];
     const projectIdentity = useQuery({
         queryKey: ["project-identity", projectId],
         queryFn: () => api<CurrentUser>(`/auth/projects/${projectId}`),
@@ -1986,9 +1978,10 @@ function AuthenticatedApp() {
         <Route path="/login" element={<Login/>}/>
         <Route path="/" element={me.data ? <ProjectsPage/> : <Navigate to="/login"/>}/>
         <Route path="/settings" element={me.data ? <SettingsPage/> : <Navigate to="/login"/>}/>
-        <Route path="/projects/:id" element={projectAccess ? <ProjectPage/> : <Navigate to="/login"/>}/>
+        <Route path="/projects/:id" element={projectAccess ? <ProjectOverviewRoute/> : <Navigate to="/login"/>}/>
+        <Route path="/projects/:id/generation" element={projectAccess ? <ProjectPage/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id/review" element={projectAccess ? <Review/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id/requirement-diff"
-            element={projectAccess ? <Shell hideHeader><RequirementDiffPage/></Shell> : <Navigate to="/login"/>}/>
+            element={projectAccess ? <RequirementDiffPage/> : <Navigate to="/login"/>}/>
     </Routes></ProjectIdentity.Provider>;
 }

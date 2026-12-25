@@ -2,7 +2,7 @@ import {coverageRevisionDiff} from "./coverageRevisionDiff";
 import {useProjectPageTitle} from "./projectPageTitle";
 import {createDiffScrollSync, isScrollKey} from "./diffScroll";
 import {BrowseButton, BrowseLink, pageHref, reviewHref, workbenchOriginParams} from "./navigation";
-import {useEffect, useMemo, useRef} from "react";
+import {useEffect, useMemo, useRef, type ReactNode} from "react";
 import {Alert, Button, Empty, Segmented, Select, Spin} from "antd";
 import {ArrowLeftOutlined, HistoryOutlined, SwapOutlined} from "@ant-design/icons";
 import {useQuery} from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import {api, type Phase2Chapter, type Project, type RequirementChange, type Requ
 import {Phase2DocumentRenderer} from "./Phase2DocumentRenderer";
 import {countRevisionRequirements, newerRevisionId, revisionTime} from "./revisionDisplay";
 import {changeMatchesKind, diffFacetSummary, isScopeChapter, isScopeOnlyChange} from "./diffFilters";
-import {AppHeader} from "./AppHeader";
+import {ProjectRevisionFrame} from "./ProjectLayout";
 
 const LABEL: Record<string, string> = {ADDED: "新增", DELETED: "删除", MODIFIED: "修改", MOVED: "移动", RENUMBERED: "重编号", TRACE_CHANGED: "追溯变化", TABLE_CHANGED: "表格变化"};
 const CHAPTER_BY_ARTIFACT: Record<string, string> = {
@@ -71,13 +71,14 @@ export function RequirementDiffPage() {
     }, {replace});
     const leftPane = useRef<HTMLElement>(null), rightPane = useRef<HTMLElement>(null), scrollSync = useRef(createDiffScrollSync()), restoredLocation = useRef("");
     const project = useQuery({queryKey: ["project", id], queryFn: () => api<Project>(`/projects/${id}`)});
-    const inFrame = window.self !== window.top;
+    const inFrame = typeof window !== "undefined" && window.self !== window.top;
     const hideScope = inFrame && project.data?.source === "MATRIX";
-    useProjectPageTitle(project.data?.name, "版本对比");
+    const embedded = inFrame && (!project.data || hideScope);
+    useProjectPageTitle(project.data?.name, "修订历史");
     const revisions = useQuery({queryKey: ["requirement-revisions", id], queryFn: () => api<RequirementRevision[]>(`/projects/${id}/requirement-revisions`)});
     const invalidVersion = Boolean(revisions.data && ((fromId && !revisions.data.some(item => item.id === fromId)) || (toId && !revisions.data.some(item => item.id === toId))));
     const actualFrom = revisions.data?.find(item => item.id === fromId)?.id || revisions.data?.[0]?.id, actualTo = revisions.data?.find(item => item.id === toId)?.id || revisions.data?.at(-1)?.id;
-    const diffHref = (entityUid?: string) => pageHref(`/projects/${id}/requirement-diff`, {from: actualFrom, to: actualTo, entityUid}, params.toString());
+    const diffHref = (entityUid?: string) => pageHref(`/projects/${encodeURIComponent(id)}/requirement-diff`, {from: actualFrom, to: actualTo, entityUid}, params.toString());
     const diff = useQuery({queryKey: ["requirement-diff", id, actualFrom, actualTo], enabled: Boolean(actualFrom && actualTo),
         queryFn: () => api<Diff>(`/projects/${id}/requirement-diff?from=${encodeURIComponent(actualFrom!)}&to=${encodeURIComponent(actualTo!)}`)});
     const left = useQuery({queryKey: ["revision-document", id, actualFrom], enabled: Boolean(actualFrom), queryFn: () => api<{chapters: Phase2Chapter[]; links: TraceLink[]}>(`/projects/${id}/requirement-revisions/${actualFrom}/document`)});
@@ -163,17 +164,18 @@ export function RequirementDiffPage() {
     const toRevision = diff.data?.to ?? revisions.data?.find(item => item.id === actualTo);
     const newerId = newerRevisionId(fromRevision, toRevision);
     const sourceHref = (link: TraceLink) => reviewHref(id, {...workbenchOriginParams(params), documentId: link.sourceNode.document?.id, sourceNodeId: link.sourceNodeId});
-    const header = (!inFrame || (project.data && !hideScope)) ? <AppHeader projectName={project.data?.name}/> : null;
-    if (revisions.isLoading || (inFrame && project.isLoading)) return <div className="requirement-diff-page">{header}<Spin fullscreen/></div>;
-    if (revisions.error) return <div className="requirement-diff-page">{header}<Alert type="error" message="需求版本加载失败" description={revisions.error.message}/></div>;
-    return <div className="requirement-diff-page">
-        {header}
+    const frame = (content: ReactNode) => <ProjectRevisionFrame projectId={id} projectName={project.data?.name} status={project.data?.status} runStatus={project.data?.runs[0]?.status} embedded={embedded}>
+        <div className="requirement-diff-page">{content}</div>
+    </ProjectRevisionFrame>;
+    if (revisions.isLoading || (inFrame && project.isLoading)) return frame(<Spin fullscreen/>);
+    if (revisions.error) return frame(<Alert type="error" message="需求版本加载失败" description={revisions.error.message}/>);
+    if (!revisions.data?.length) return frame(<Empty className="revision-history-empty" description="暂无已保存的修订版本"/>);
+    return frame(<>
         <section className="requirement-diff-context-bar">
             <div className="requirement-diff-title">
-                <BrowseButton icon={<ArrowLeftOutlined/>} to={reviewHref(id, workbenchOriginParams(params))}>返回测试需求文档</BrowseButton>
-                <h1><HistoryOutlined/>版本更新历史对比</h1>
+                {embedded && <><BrowseButton icon={<ArrowLeftOutlined/>} to={reviewHref(id, workbenchOriginParams(params))}>返回测试需求文档</BrowseButton><h1><HistoryOutlined/>修订历史</h1></>}
                 <span className="diff-project-summary" title={project.data?.name}>
-                    {project.data?.name && <span>{project.data.name} · </span>}共 <b>{revisions.data?.length ?? 0}</b> 个已保存版本
+                    {embedded && project.data?.name && <span>{project.data.name} · </span>}共 <b>{revisions.data?.length ?? 0}</b> 个已保存版本
                 </span>
             </div>
             <div className="diff-version-controls">
@@ -197,13 +199,13 @@ export function RequirementDiffPage() {
             <aside className="requirement-diff-directory">
                 <h3>变更目录</h3>
                 <div className="diff-summary" role="group" aria-label="按变更类型筛选">
-                    <Button size="small" aria-pressed={!kind} onClick={() => update({kind: undefined, q: undefined, entityUid: undefined})}>
+                    <Button size="small" aria-pressed={!kind} onClick={() => update({kind: undefined, entityUid: undefined})}>
                         全部 {changesInScope.length}
                     </Button>
                     {Object.entries(LABEL).map(([value, label]) => {
                         const count = facetSummary[value];
                         return count ? <Button key={value} size="small" aria-pressed={kind === value}
-                            onClick={() => update({kind: value, q: undefined, entityUid: undefined})}>{label} {count}</Button> : null
+                            onClick={() => update({kind: value, entityUid: undefined})}>{label} {count}</Button> : null
                     })}
                 </div>
                 {coverageChanges.length > 0 && <section className="diff-directory-group">
@@ -234,7 +236,7 @@ export function RequirementDiffPage() {
                         })}
                     </section>)}
             </aside>
-            <main className={`requirement-diff-documents${emptyComparison ? " is-empty" : ""}`}>
+            <div role="region" aria-label="版本对比文档" className={`requirement-diff-documents${emptyComparison ? " is-empty" : ""}`}>
                 <DiffVersionHeader side="left" revision={fromRevision} chapters={left.data?.chapters} newerId={newerId}/>
                 <DiffVersionHeader side="right" revision={toRevision} chapters={right.data?.chapters} newerId={newerId}/>
                 {emptyComparison ? <Empty className="diff-empty-comparison" image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -258,7 +260,7 @@ export function RequirementDiffPage() {
                             onSource={() => undefined} onEvaluate={() => undefined} hideTitle={hideScope} readOnly/>
                     </section>
                 </>}
-            </main>
+            </div>
         </div>
-    </div>
+    </>)
 }

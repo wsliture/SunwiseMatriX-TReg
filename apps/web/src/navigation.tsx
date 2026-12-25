@@ -45,18 +45,25 @@ export function projectDetailHref(projectId: string, params: URLSearchParams) {
     return pageHref(`/projects/${encodeURIComponent(projectId)}`, projectListParams(params));
 }
 
+export function projectGenerationHref(projectId: string, params: URLSearchParams) {
+    return pageHref(`/projects/${encodeURIComponent(projectId)}/generation`, projectListParams(params));
+}
+
 export function dashboardWorkbenchHref(projectId: string, params: URLSearchParams) {
     return reviewHref(projectId, {...projectListParams(params), entry: "dashboard"});
+}
+
+// Both the contextual menu and project navigation use the existing comparison route.
+export function revisionHistoryHref(projectId: string, params: URLSearchParams) {
+    return pageHref(`/projects/${encodeURIComponent(projectId)}/requirement-diff`, {...projectListParams(params), entry: "dashboard"});
 }
 
 export function workbenchOriginParams(params: URLSearchParams) {
     return {...projectListParams(params), entry: params.get("entry") === "dashboard" ? "dashboard" : undefined};
 }
 
-export function workbenchBackNavigation(projectId: string, params: URLSearchParams) {
-    return params.get("entry") === "dashboard"
-        ? {backTo: projectListHref(params), backLabel: "返回项目列表", backTooltip: "返回项目列表"}
-        : {backTo: projectDetailHref(projectId, params), backLabel: "返回生成进度", backTooltip: "返回项目生成进度"};
+export function workbenchBackNavigation(_projectId: string, params: URLSearchParams) {
+    return {backTo: projectListHref(params), backLabel: "返回项目列表", backTooltip: "返回项目列表"};
 }
 
 export function resolveReviewLocation(params: URLSearchParams, requirements: {id: string; nodeType: string; number?: string | null}[], documents: {id: string; nodes: {id: string}[]}[]) {
