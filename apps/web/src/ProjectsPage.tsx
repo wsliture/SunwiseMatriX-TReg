@@ -1,13 +1,13 @@
 import {useEffect, useState} from "react";
-import {Alert, Button, Card, Dropdown, Empty, Input, Modal, Pagination, Progress, Segmented, Select, Space, Spin, Table, Tag, message} from "antd";
-import {AppstoreOutlined, CheckCircleOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOutlined, InfoCircleOutlined, OrderedListOutlined, PlayCircleOutlined, PlusOutlined, SearchOutlined, StopOutlined, WarningOutlined} from "@ant-design/icons";
+import {Alert, Button, Card, Dropdown, Empty, Input, Modal, Pagination, Progress, Segmented, Select, Spin, Table, Tag, message, type MenuProps} from "antd";
+import {AppstoreOutlined, CheckCircleOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOutlined, OrderedListOutlined, PlayCircleOutlined, PlusOutlined, SearchOutlined, StopOutlined, WarningOutlined} from "@ant-design/icons";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
-import {useNavigate, useSearchParams} from "react-router-dom";
+import {useSearchParams} from "react-router-dom";
 import {api, type CurrentActivity, type Phase2Run, type CurrentUser, type Project} from "./api";
 import {ManagementLayout} from "./ManagementLayout";
 import {ProjectEditorModal} from "./ProjectEditorModal";
 import {ExecutionLogDrawer} from "./ExecutionLogDrawer";
-import {BrowseLink, dashboardWorkbenchHref, pageHref, projectDetailHref} from "./navigation";
+import {BrowseLink, dashboardWorkbenchHref, pageHref} from "./navigation";
 import {activityPresentation} from "./projectPresentation";
 import {formatElapsed} from "./runMetrics";
 
@@ -24,6 +24,12 @@ const labels: Record<string, {text: string; color: string}> = {
 const date = (v?: string) => v ? new Date(v).toLocaleString("zh-CN", {hour12:false}).replaceAll("/", "-") : "—";
 const isActive = (p: DashboardProject) => p.dashboardStatus === "RUNNING" || p.dashboardStatus === "QUEUED";
 const projectBusy = (p: DashboardProject) => isActive(p) || ["IMPORTING","REBUILDING"].includes(p.dashboardStatus);
+export function dashboardProjectMenuItems(p: DashboardProject, role?: CurrentUser["role"]): NonNullable<MenuProps["items"]> {
+    return [
+        ...((role === "ADMIN" || role === "REVIEWER") && p.source === "MANUAL" ? [{key:"edit", label:"编辑", icon:<EditOutlined/>, disabled:projectBusy(p)}] : []),
+        ...(role === "ADMIN" ? [{key:"delete", label:"删除", icon:<DeleteOutlined/>, danger:true, disabled:projectBusy(p)}] : [])
+    ];
+}
 const statusBadge = (p: DashboardProject) => <Tag className="project-status-pill" color={labels[p.dashboardStatus]?.color ?? "default"}>● {labels[p.dashboardStatus]?.text ?? "未知状态"}</Tag>;
 export function projectCoverageText(p: DashboardProject) {
     return p.coverage !== null ? `${p.coverage.toFixed(1)}%` : ["RUNNING","REBUILDING","SUCCEEDED"].includes(p.dashboardStatus) ? "待统计" : "—";
@@ -42,8 +48,8 @@ function ProjectMetrics({project:p}: {project:DashboardProject}) {
         <div><span>需求覆盖率</span><strong>{projectCoverageText(p)}</strong>{projectCoverageText(p)==="待统计" && <small>完成后统计</small>}</div></div>;
 }
 export function ProjectsPage() {
-    const qc=useQueryClient(), user=qc.getQueryData<CurrentUser>(["me"]), canEdit=user?.role==="ADMIN" || user?.role==="REVIEWER", administrator=user?.role==="ADMIN";
-    const navigate=useNavigate(), [params,setParams]=useSearchParams(), q=params.get("q") || "", status=params.get("status") || "", view=params.get("view")==="list" ? "list" : "card";
+    const qc=useQueryClient(), user=qc.getQueryData<CurrentUser>(["me"]), canEdit=user?.role==="ADMIN" || user?.role==="REVIEWER";
+    const [params,setParams]=useSearchParams(), q=params.get("q") || "", status=params.get("status") || "", view=params.get("view")==="list" ? "list" : "card";
     const rawPage=Number(params.get("page")), page=Number.isSafeInteger(rawPage) && rawPage>0 ? rawPage : 1, [search,setSearch]=useState(q);
     const update = (values: Record<string,string|undefined>, replace=false) => setParams(previous => {
         const next=new URLSearchParams(previous); for(const [key,val] of Object.entries(values)) {if(val) next.set(key,val);else next.delete(key);} return next;
@@ -74,18 +80,17 @@ export function ProjectsPage() {
         if(r?.elapsedMs===undefined || !r.startedAt) return "—";
         return formatElapsed(r.elapsedMs+(r.status==="RUNNING"?Math.max(0,now-query.dataUpdatedAt):0));
     };
-    const actions=(p:DashboardProject)=><div className="project-actions">
+    const actions=(p:DashboardProject)=>{
+        const items=dashboardProjectMenuItems(p,user?.role);
+        return <div className="project-actions">
         {canEdit && p.source==="MANUAL" && (isActive(p) && p.latestRun
             ? <Button type="text" danger loading={execution.isPending && execution.variables?.p.id===p.id} onClick={()=>stop(p,p.latestRun!.id)}>停止执行</Button>
             : <Button type="text" disabled={projectBusy(p)} loading={execution.isPending && execution.variables?.p.id===p.id} onClick={()=>start(p)}>{p.latestRun?"重新执行":"开始执行"}</Button>)}
         <Button type="text" icon={<OrderedListOutlined/>} onClick={()=>setLog(p)}>执行日志</Button>
-        <Dropdown trigger={["click"]} menu={{items:[
-            {key:"detail",label:<BrowseLink to={projectDetailHref(p.id,params)}>项目详情</BrowseLink>,icon:<InfoCircleOutlined/>},
-            ...(canEdit && p.source==="MANUAL" ? [{key:"edit",label:"编辑",icon:<EditOutlined/>,disabled:projectBusy(p)}]:[]),
-            ...(administrator ? [{key:"delete",label:"删除",icon:<DeleteOutlined/>,danger:true,disabled:projectBusy(p)}]:[])
-        ],onClick:({key})=>{if(key==="detail")navigate(projectDetailHref(p.id,params));else if(key==="edit")setEditor(p);else if(key==="delete")Modal.confirm({title:"删除项目？",content:"将永久删除项目、源文档、生成工件和评审记录。",okText:"删除",cancelText:"取消",okButtonProps:{danger:true},onOk:()=>remove.mutateAsync(p.id)});}}}>
-            <Button type="text" aria-label={`${p.name} 更多操作`} icon={<EllipsisOutlined/>}/></Dropdown>
+        {items.length > 0 && <Dropdown trigger={["click"]} menu={{items,onClick:({key})=>{if(key==="edit")setEditor(p);else if(key==="delete")Modal.confirm({title:"删除项目？",content:"将永久删除项目、源文档、生成工件和评审记录。",okText:"删除",cancelText:"取消",okButtonProps:{danger:true},onOk:()=>remove.mutateAsync(p.id)});}}}>
+            <Button type="text" aria-label={`${p.name} 更多操作`} icon={<EllipsisOutlined/>}/></Dropdown>}
     </div>;
+    };
     const stats = query.data?.statistics, statCards = [
         {label:"项目总数",value:stats?.total,key:"",icon:<FolderOutlined/>,color:"blue"},
         {label:"执行中",value:stats?.running,key:"ACTIVE",icon:<PlayCircleOutlined/>,color:"blue"},
