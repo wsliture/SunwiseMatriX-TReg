@@ -1,6 +1,5 @@
 import {ProjectsPage} from "./ProjectsPage";
 import {SettingsPage} from "./SettingsPage";
-import {eventText} from "./runEventText";
 import {analyzeCases, CaseCoverageButton, CaseDirectory} from "./CaseCoverage";
 import {CoverageButton, CoverageFilter, type CoverageOperation, type Filter, filterTree, indexCoverage, partialHint, symbols} from "./Coverage";
 import {dynamicTraceFeedback} from "./dynamicTraceFeedback";
@@ -12,17 +11,15 @@ import {MatrixNavigation, type RequirementRequest} from "./matrixNavigation";
 import {useContext} from "react";
 import {ProjectIdentity} from "./projectIdentity";
 import {useProjectPageTitle} from "./projectPageTitle";
-import {BrowseButton, BrowseLink, pageHref, projectDetailHref, projectGenerationHref, projectListParams, reviewHref, resolveReviewLocation, revisionHistoryHref} from "./navigation";
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode} from "react";
+import {BrowseLink, pageHref, projectArtifactsHref, reviewHref, resolveReviewLocation, revisionHistoryHref} from "./navigation";
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {
     Alert,
     AutoComplete,
     Badge,
     Button,
-    Card,
     Checkbox,
-    Col,
     Drawer,
     Dropdown,
     Empty,
@@ -37,7 +34,6 @@ import {
     Popover,
     Progress,
     Result,
-    Row,
     Select,
     Slider,
     Space,
@@ -50,15 +46,11 @@ import {
     Upload
 } from "antd";
 import {
-    ArrowLeftOutlined,
-    BugOutlined,
     CheckCircleFilled,
     ClockCircleOutlined,
     CloseOutlined,
-    CloseCircleFilled,
     DeleteOutlined,
     DownloadOutlined,
-    DownOutlined,
     EllipsisOutlined,
     InfoCircleOutlined,
     HistoryOutlined,
@@ -67,8 +59,6 @@ import {
     SaveOutlined,
     FileZipOutlined,
     PlusOutlined,
-    RightOutlined,
-    StopOutlined,
     ApartmentOutlined,
     BookOutlined,
     FileTextOutlined,
@@ -86,23 +76,16 @@ import {
     ApiError,
     downloadApi,
     type CurrentUser,
-    type CurrentActivity,
     type EditTimeSummary,
-    type Phase2Run,
-    type TokenUsage,
     type Phase2EditRun,
     type Phase2EditBinding,
     type Phase2InlineDescriptor,
     type Phase2RequirementOperation,
     type Phase2ReferenceOperation,
     type Phase2TableOperation,
-    type Project,
-    type ProjectListPage,
     type ReviewData,
     type ReviewRecord,
     type ReviewScores,
-    type RunEvent,
-    type RunEventHistory,
     saveDownload,
     subscribeToSessionExpired,
     type TraceLink
@@ -110,17 +93,15 @@ import {
 import {Login} from "./Login";
 import {appendEditTimeOutbox, EditingTimeTracker, editTimeOutboxKey, formatEditDuration, readEditTimeOutbox, removeEditTimeOutbox} from "./editTime";
 import {DocxPreview} from "./DocxPreview";
-import {cacheHitRate, elapsedMilliseconds, formatElapsed, formatTokenCount, nonCachedTokens} from "./runMetrics";
 import {Phase2DocumentRenderer} from "./Phase2DocumentRenderer";
 import {requirementScrollTop} from "./requirementNavigation";
 import {useTraceStore} from "./traceStore";
-import {DebugFilesPanel} from "./DebugFilesPanel";
-import {activityPresentation, phase2RunButtonLabel, PROJECT_STATUS, projectsNeedPolling, reviewSummaryText, stageName} from "./projectPresentation";
+import {ProjectArtifacts} from "./ProjectArtifacts";
+import {stageName} from "./projectPresentation";
 import {AppHeader} from "./AppHeader";
 import {ProjectWorkbenchFrame} from "./ProjectLayout";
 import {ProjectOverview} from "./ProjectOverview";
 import {RequirementUploadModal} from "./RequirementUploadModal";
-import {isExpansionKey, isTerminalRunStatus, mergeRunEvents, runWarningDetails, toggleExpandedEvent} from "./runLogDetails";
 
 const {Content, Sider} = Layout;
 
@@ -147,31 +128,15 @@ function snappedSizes(sizes: number[], threshold: number, bothSides: boolean) {
     return sizes
 }
 
-function localMinute(value?: string) {
-    if (!value) return "-";
-    const date = new Date(value), pad = (number: number) => String(number).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
 function SessionExpired({onLogin}: {onLogin: () => void}) {
     return <div className="session-expired"><Result status="warning" title="会话过期"
         subTitle="会话过期，请重新登录"
         extra={<Button type="primary" size="large" onClick={onLogin}>重新登录</Button>}/></div>
 }
 
-function Shell({children, projectName, backTooltip, backTo, backLabel = "返回项目", actions, beforeLeave, hideHeader = false, className = ""}: { children: React.ReactNode; projectName?: string; backTooltip?: string; backTo?: string; backLabel?: string; actions?: React.ReactNode; beforeLeave?: () => boolean; hideHeader?: boolean; className?: string }) {
-    return <Layout className={`shell ${className}`}>{!hideHeader && <AppHeader backTo={backTo} backLabel={backLabel}
-        actions={actions} beforeLeave={beforeLeave} projectName={projectName} backTooltip={backTooltip}/>}{children}</Layout>
-}
-
 function ProjectOverviewRoute() {
     const {id = ""} = useParams(), [params] = useSearchParams();
-    return params.has("debugFile") ? <Navigate replace to={pageHref(projectGenerationHref(id, new URLSearchParams()), {...projectListParams(params), debugFile: params.get("debugFile") || undefined})}/> : <ProjectOverview/>;
-}
-
-function Status({value}: { value: string }) {
-    const presentation = PROJECT_STATUS[value], tag = <Tag color={presentation?.color || "default"}>{presentation?.label || "未知状态"}</Tag>;
-    return presentation ? tag : <Tooltip title={`内部状态：${value}`}>{tag}</Tooltip>
+    return params.has("debugFile") ? <Navigate replace to={projectArtifactsHref(id, params, params.get("debugFile") || undefined)}/> : <ProjectOverview/>;
 }
 
 const CHAPTERS = [
@@ -189,318 +154,6 @@ const CHAPTERS = [
     ["4.9：强度测试", "finalize_strength_test_content", "strength-test-content.json", "4.9"],
     ["测试需求追溯关系", "generate_phase2_traceability", "phase2-test-traceability.json", "6"]
 ] as const;
-
-function RunMetrics({run}: {run?: Phase2Run}) {
-    const [, setTick] = useState(0);
-    const receivedAt = useMemo(() => performance.now(), [run]);
-    const elapsed = elapsedMilliseconds(run?.elapsedMs, run?.status, receivedAt);
-    useEffect(() => {
-        if (!run?.startedAt || run.finishedAt || run.status !== "RUNNING") return;
-        const timer = window.setInterval(() => setTick(value => value + 1), 1000);
-        return () => window.clearInterval(timer)
-    }, [run?.startedAt, run?.finishedAt, run?.status]);
-    const usage = run?.tokenUsage, queued = run?.status === "QUEUED",
-        nonCached = usage ? nonCachedTokens(usage) : undefined,
-        hitRate = usage ? cacheHitRate(usage) : undefined;
-    const metric = (label: string, value: number) => <span>{label} <Tooltip
-        title={Math.round(value).toLocaleString("en-US")}>{formatTokenCount(value)}</Tooltip></span>;
-    return <div className="run-metrics">
-        <Tooltip title={<div>累计处理 Token 包含每轮请求重复使用的缓存上下文，不等于模型供应商
-            控制台的计费 Token，最终费用以供应商账单为准。</div>}><InfoCircleOutlined
-            className="run-metrics-info" aria-label="Token 统计口径说明"/></Tooltip>
-        <div className="run-metric-primary"><div className="run-metric-item"><span>已运行时间</span><strong>{elapsed === undefined ? queued ? "等待执行" : "等待计时数据" : formatElapsed(elapsed)}</strong></div><Tooltip title={usage ? <div className="run-metric-tooltip">
-                <div>输入：{Math.round(usage.input).toLocaleString("en-US")}</div>
-                <div>输出：{Math.round(usage.output).toLocaleString("en-US")}</div>
-                <div>推理：{Math.round(usage.reasoning).toLocaleString("en-US")}</div>
-                <div>计算公式：输入 + 输出 + 推理</div>
-                <div>该值不等同于供应商后台计费 Token。</div>
-            </div> : undefined}><div className="run-metric-item"><span>非缓存 Token</span><strong>
-                {nonCached !== undefined ? formatTokenCount(nonCached) : queued ? "0" : "暂无统计"}</strong></div></Tooltip>
-            <Tooltip title={usage ? <div className="run-metric-tooltip">
-                <div>缓存命中：{Math.round(usage.cacheRead).toLocaleString("en-US")}</div>
-                <div>累计处理：{Math.round(usage.total).toLocaleString("en-US")}</div>
-                <div>计算公式：缓存命中 ÷（输入 + 缓存命中）</div>
-                <div>缓存命中通常按更低价格计费。</div>
-            </div> : undefined}><div className="run-metric-item"><span>缓存命中率</span><strong>
-                {hitRate !== undefined ? `${hitRate.toFixed(1)}%` : queued ? "0.0%" : "暂无统计"}</strong></div></Tooltip>
-            {usage && !usage.complete && <Tag color="warning">统计可能不完整</Tag>}</div>
-        {usage && <div className="run-token-details">{metric("输入", usage.input)}<b>·</b>{metric("输出", usage.output)}
-            <b>·</b>{metric("推理", usage.reasoning)}<b>·</b>{metric("缓存命中", usage.cacheRead)}
-            {usage.cacheWrite > 0 && <><b>·</b>{metric("缓存写入", usage.cacheWrite)}</>}</div>}
-    </div>
-}
-
-function RunLogs({run, onEvents, scrollPositions}: {
-    run?: Phase2Run;
-    onEvents: () => void;
-    scrollPositions: {current: Map<string, number>};
-}) {
-    const [events, setEvents] = useState<RunEvent[]>([]), [connection, setConnection] = useState("等待任务"),
-        [historyError, setHistoryError] = useState(false),
-        [runState, setRunState] = useState<Phase2Run | undefined>(run),
-        [expandedEvents, setExpandedEvents] = useState<Set<string>>(() => new Set()),
-        [initialEventsLoaded, setInitialEventsLoaded] = useState(false),
-        scrollRef = useRef<HTMLDivElement>(null), pendingRestoreRef = useRef(true);
-    useEffect(() => setRunState(run), [run]);
-    useEffect(() => {
-        setEvents([]);
-        setExpandedEvents(new Set());
-        setInitialEventsLoaded(false);
-        setHistoryError(false);
-        pendingRestoreRef.current = true;
-        if (!run) return;
-        let active = true;
-        setConnection("正在加载历史日志");
-        void (async () => {
-            let after: string | undefined;
-            try {
-                do {
-                    const query = new URLSearchParams({limit: "200"});
-                    if (after !== undefined) query.set("after", after);
-                    const page = await api<RunEventHistory>(`/phase2-runs/${run.id}/event-history?${query}`);
-                    if (!active) return;
-                    setEvents(previous => mergeRunEvents(previous, page.items));
-                    if (!page.hasMore) break;
-                    if (!page.nextCursor || page.nextCursor === after) throw new Error("历史日志分页游标未推进");
-                    after = page.nextCursor
-                } while (active)
-            } catch {
-                if (active) setHistoryError(true)
-            } finally {
-                if (active) setInitialEventsLoaded(true)
-            }
-        })();
-        return () => { active = false }
-    }, [run?.id]);
-    useEffect(() => {
-        if (!run) {
-            setConnection("等待任务");
-            return
-        }
-        if (isTerminalRunStatus(run.status)) {
-            setConnection("任务已结束");
-            return
-        }
-        let active = true;
-        let source: EventSource | undefined;
-        const connect = () => {
-            if (!active) return;
-            setConnection("正在连接实时日志");
-            source = new EventSource(`/api/phase2-runs/${run.id}/events`, {withCredentials: true});
-            source.addEventListener("run-events", raw => {
-                if (!active) return;
-                const rows = JSON.parse((raw as MessageEvent).data) as RunEvent[];
-                if (rows.length) {
-                    setEvents(previous => mergeRunEvents(previous, rows));
-                    onEvents()
-                }
-                setConnection("实时日志已连接")
-            });
-            source.addEventListener("run-state", raw => {
-                if (!active) return;
-                const state = JSON.parse((raw as MessageEvent).data) as Partial<Phase2Run> | null;
-                if (state?.id === run.id) setRunState(previous => ({...(previous || run), ...state} as Phase2Run));
-                if (state?.status && isTerminalRunStatus(state.status)) {
-                    setConnection("任务已结束");
-                    source?.close()
-                } else setConnection("实时日志已连接")
-            });
-            source.onerror = () => {
-                if (active) setConnection("实时日志连接中断，正在重连")
-            }
-        };
-        connect();
-        return () => {
-            active = false;
-            source?.close()
-        }
-    }, [run?.id, run?.status]);
-    useLayoutEffect(() => {
-        if (!pendingRestoreRef.current || !initialEventsLoaded || !run?.id || !scrollRef.current) return;
-        const savedScrollTop = scrollPositions.current.get(run.id);
-        if (savedScrollTop === undefined) {
-            pendingRestoreRef.current = false;
-            return
-        }
-        if (events.length === 0) return;
-        scrollRef.current.scrollTop = savedScrollTop;
-        pendingRestoreRef.current = false
-    }, [events.length, initialEventsLoaded, run?.id, scrollPositions]);
-    useLayoutEffect(() => {
-        const runId = run?.id;
-        return () => {
-            if (runId && scrollRef.current) scrollPositions.current.set(runId, scrollRef.current.scrollTop)
-        }
-    }, [run?.id, scrollPositions]);
-    return <><RunMetrics run={runState}/><Card size="small" title="实时运行日志" extra={<Tag>{connection}</Tag>} className="run-log-card">
-        {historyError && <Alert type="warning" showIcon message="历史日志加载失败，可刷新重试"/>}
-        <div ref={scrollRef} className="run-log-scroll" onScroll={event => {
-            if (run?.id) scrollPositions.current.set(run.id, event.currentTarget.scrollTop)
-        }}>
-        {events.length ? <List size="small" dataSource={events} renderItem={item => {
-            const details = runWarningDetails(item.payload), expandable = item.type === "stage.completed" && details.warnings.length > 0,
-                expanded = expandable && expandedEvents.has(item.id), toggle = () => setExpandedEvents(value => toggleExpandedEvent(value, item.id));
-            return <List.Item className={`run-log ${item.type === "run.failed" || item.type === "run.attempt_failed" ? "error" : item.type.endsWith("succeeded") || item.type === "stage.completed" ? "success" : "info"}`}>
-                <div className="run-log-entry">
-                    <div className={`run-log-summary${expandable ? " run-log-expandable" : ""}`}
-                        {...(expandable ? {role: "button", tabIndex: 0, "aria-expanded": expanded, onClick: toggle,
-                            onKeyDown: (event: ReactKeyboardEvent) => { if (isExpansionKey(event.key)) { event.preventDefault(); toggle() } }} : {})}>
-                        <span className="run-log-time">{localMinute(item.createdAt)}</span><span className="run-log-message">{eventText(item)}</span>
-                        {expandable && <span className="run-log-toggle" aria-hidden>{expanded ? <DownOutlined/> : <RightOutlined/>}</span>}
-                    </div>
-                    {expanded && <div className="run-log-details">
-                        <div>跳过操作数：{details.skippedCount}</div>
-                        <ol>{details.warnings.map((warning, index) => <li key={`${item.id}-${index}`}>{warning}</li>)}</ol>
-                    </div>}
-                </div>
-            </List.Item>
-        }}/> : <div className="run-log-empty">正在等待任务启动...</div>}
-        </div>
-    </Card></>
-}
-
-function ChapterStatus({project, run, beforeLeave, listParams}: { project: Project; run?: Phase2Run; beforeLeave?: () => boolean; listParams: ReturnType<typeof projectListParams> }) {
-    const completed = new Set(run?.completedStages || []), missing = new Set(project.missingArtifacts || []),
-        failed = run?.status === "FAILED";
-    return <Card title="章节生成状态" className="chapter-status"><Row
-        gutter={[12, 12]}>{CHAPTERS.map(([name, stage, artifact, chapter]) => {
-        const ready = run ? completed.has(stage) : !missing.has(artifact);
-        return <Col xs={24} md={12} xl={8} key={stage}>
-            <BrowseLink to={reviewHref(project.id, {...listParams, chapter})} beforeLeave={beforeLeave} className={`chapter-status-row${ready ? " chapter-status-ready" : ""}`}
-                    disabled={!ready}>
-                <span>{name}</span>{ready ?
-                <CheckCircleFilled className="chapter-ok" title="已成功生成"/> :
-                <CloseCircleFilled className={failed ? "chapter-failed" : "chapter-pending"}
-                                   title={failed ? "未生成" : "尚未生成"}/>}</BrowseLink>
-        </Col>
-    })}</Row></Card>
-}
-
-function ProjectPage() {
-    const {id = ""} = useParams(), [projectParams] = useSearchParams(), qc = useQueryClient(),
-        projectIdentity = useContext(ProjectIdentity), user = qc.getQueryData<CurrentUser>(["me"]) ?? projectIdentity, [debugOpen, setDebugOpen] = useState(projectParams.has("debugFile")),
-        [debugDirty, setDebugDirty] = useState(false), projectContentRef = useRef<HTMLDivElement>(null),
-        pendingContentScrollRef = useRef<number | undefined>(undefined),
-        runLogScrollPositionsRef = useRef<Map<string, number>>(new Map()), query = useQuery({
-        queryKey: ["project", id],
-        queryFn: () => api<Project>(`/projects/${id}`),
-        refetchInterval: query => {
-            const project = query.state.data, latestRun = project?.runs[0];
-            return project?.status === "REBUILDING" || (["QUEUED", "RUNNING"] as string[]).includes(latestRun?.status || "") ? 3000 : false
-        },
-        retry: false
-    }), [autoRetry, setAutoRetry] = useState(true), run = useMutation({
-        mutationFn: ({latest, enabled}: {latest?: Phase2Run; enabled: boolean}) =>
-            latest && (latest.status === "FAILED" || latest.status === "CANCELLED")
-                ? api<Phase2Run>(`/phase2-runs/${latest.id}/resume`, {method: "POST"})
-                : api<Phase2Run>(`/phase2-runs/project/${id}`, {method: "POST", body: JSON.stringify({autoRetry: enabled})}),
-        onSuccess: () => qc.invalidateQueries({queryKey: ["project", id]})
-    }), updateAutoRetry = useMutation({
-        mutationFn: ({runId, enabled}: {runId: string; enabled: boolean}) => api<Phase2Run>(`/phase2-runs/${runId}/auto-retry`, {
-            method: "PATCH", body: JSON.stringify({autoRetry: enabled})
-        }),
-        onError: (error, variables) => {
-            setAutoRetry(!variables.enabled);
-            message.error(error.message)
-        },
-        onSuccess: value => qc.setQueryData<Project>(["project", id], previous => previous ? {
-            ...previous, runs: previous.runs.map(item => item.id === value.id ? {...item, autoRetry: value.autoRetry} : item)
-        } : previous)
-    }), cancel = useMutation({
-        mutationFn: (runId: string) => api<Phase2Run>(`/phase2-runs/${runId}/cancel`, {method: "POST"}),
-        onSuccess: () => {
-            qc.invalidateQueries({queryKey: ["project", id]});
-            qc.invalidateQueries({queryKey: ["projects"]});
-            message.success("已终止测试需求生成")
-        }
-    });
-    const latestRun = query.data?.runs[0];
-    useEffect(() => setAutoRetry(latestRun?.autoRetry ?? true), [latestRun?.id, latestRun?.autoRetry]);
-    const confirmDebugLeave = useCallback(() => !debugDirty || window.confirm("调试器中有未保存的文件修改，离开将丢失这些修改，是否继续？"), [debugDirty]);
-    useEffect(() => {
-        const beforeUnload = (event: BeforeUnloadEvent) => {
-            if (!debugDirty) return;
-            event.preventDefault(); event.returnValue = ""
-        };
-        window.addEventListener("beforeunload", beforeUnload);
-        return () => window.removeEventListener("beforeunload", beforeUnload)
-    }, [debugDirty]);
-    useLayoutEffect(() => {
-        const contentOffset = pendingContentScrollRef.current, content = projectContentRef.current;
-        if (contentOffset === undefined || !content) return;
-        pendingContentScrollRef.current = undefined;
-        if (debugOpen) {
-            content.scrollTop = contentOffset
-        } else {
-            const contentDocumentTop = window.scrollY + content.getBoundingClientRect().top;
-            window.scrollTo({top: Math.max(0, contentDocumentTop + contentOffset)})
-        }
-    }, [debugOpen]);
-    useEffect(() => { if (projectParams.has("debugFile")) setDebugOpen(true) }, [projectParams]);
-    const listBackHref = projectDetailHref(id, projectParams), listParams = projectListParams(projectParams);
-    if (query.isLoading) return <Shell backTo={listBackHref} backLabel="返回项目概览"><Spin/></Shell>;
-    if (query.error) {
-        return <Shell backTo={listBackHref} backLabel="返回项目概览"><Content className="page"><Alert type="warning" showIcon
-                                                       message="项目不存在或已被删除"
-                                                       description={query.error.message}/></Content></Shell>
-    }
-    if (!query.data) return <Shell backTo={listBackHref} backLabel="返回项目概览"><Spin/></Shell>;
-    const p = query.data, latest = p.runs[0];
-    const running = latest?.status === "RUNNING" || latest?.status === "QUEUED";
-    const matrixManaged = Boolean(latest && latest.id === p.matrixRunId);
-    const runLabel = matrixManaged && latest.status === "CANCELLED" ? "请从 Matrix 发起新一轮" : phase2RunButtonLabel(latest?.status);
-    const detail = <Content ref={projectContentRef} className={`page ${debugOpen ? "page-debug-open" : ""}`}><Space><Typography.Title level={3}>{p.name}</Typography.Title><Status value={p.status}/>
-        {user?.role === "ADMIN" && <Button type={debugOpen ? "primary" : "default"} icon={<BugOutlined/>} onClick={() => {
-            if (debugOpen && !confirmDebugLeave()) return;
-            const content = projectContentRef.current;
-            if (content && !window.matchMedia("(max-width: 900px)").matches) {
-                const contentDocumentTop = window.scrollY + content.getBoundingClientRect().top;
-                pendingContentScrollRef.current = debugOpen
-                    ? content.scrollTop
-                    : Math.max(0, window.scrollY - contentDocumentTop)
-            }
-            setDebugOpen(value => !value)
-        }}>{debugOpen ? "关闭调试模式" : "调试模式"}</Button>}</Space><ChapterStatus project={p} run={latest} beforeLeave={confirmDebugLeave} listParams={listParams}/>
-        {p.status === "READY_FOR_REVIEW" && <div className="project-workbench-entry">
-            <div><b>{reviewSummaryText(p.reviewSummary)}</b>
-                <span>可查看、编辑、评审、查看修订历史并导出第三方测试需求</span></div>
-            <BrowseButton type="primary" to={reviewHref(id, listParams)} beforeLeave={confirmDebugLeave}>打开测试需求工作台</BrowseButton>
-        </div>}
-        <Card title="Phase 2测试需求生成"><Progress percent={latest?.progress || 0}
-                                                    status={latest?.status === "FAILED" ? "exception" : running ? "active" : "normal"}/>
-            <p>当前阶段：{latest?.status === "CANCELLED" ? "已终止" : latest?.currentStage ? stageName(latest.currentStage) : running ? "任务启动中" : latest?.status === "FAILED" ? "生成失败" : "尚未开始"}
-                {running && ((latest?.attemptCount || 0) > 1 || ["resume_queued", "retry_queued", "resume_check_artifacts"].includes(latest?.currentStage || "")) &&
-                    <Tag color="blue" style={{marginLeft: 8}}>续跑累计进度 {latest?.progress || 0}%</Tag>}</p>
-            {!user?.service && <Space className="phase2-run-actions"><Button type="primary"
-                loading={run.isPending} disabled={running || (matrixManaged && latest.status === "CANCELLED")}
-                onClick={() => run.mutate({latest, enabled: autoRetry})}>{runLabel}</Button>
-            <Checkbox checked={autoRetry} disabled={matrixManaged || updateAutoRetry.isPending} onChange={event => {
-                const enabled = event.target.checked;
-                setAutoRetry(enabled);
-                if (latest) updateAutoRetry.mutate({runId: latest.id, enabled})
-            }}>失败自动重试</Checkbox>
-            {running && latest && <Popconfirm title="终止测试需求生成？"
-                                              description={matrixManaged ? "终止后保留已完成阶段工件。请从 Matrix 发起新一轮生成。" : "终止后保留已完成阶段工件，并可重新开始生成。"}
-                                              okText="终止" cancelText="继续运行" okButtonProps={{danger: true}}
-                                              onConfirm={() => cancel.mutate(latest.id)}><Button danger
-                                                                                                 icon={<StopOutlined/>}
-                                                                                                 loading={cancel.isPending}>终止生成</Button></Popconfirm>}</Space>}
-            {latest?.errorMessage && ["FAILED", "RUNNING", "QUEUED"].includes(latest.status) && <Alert className="phase2-run-feedback" type={latest.status === "FAILED" ? "error" : "warning"} showIcon
-                message={latest.status === "FAILED" ? "测试需求生成失败" : "上次执行失败，正在重试"} description={latest.errorMessage}/>}
-            {latest?.status === "CANCELLED" && <Alert className="phase2-run-feedback" type="info" showIcon
-                message="测试需求生成已终止"/>}
-            {(run.error || cancel.error) &&
-                <Alert className="phase2-run-feedback" type="error" showIcon
-                    message={(run.error || cancel.error)?.message}/>}<RunLogs key={latest?.id || id} run={latest}
-                                                                                                       scrollPositions={runLogScrollPositionsRef}
-                                                                                                       onEvents={() => qc.invalidateQueries({queryKey: ["project", id]})}/>
-        </Card></Content>;
-    return <Shell className={debugOpen && user?.role === "ADMIN" ? "project-debug-shell" : ""}
-                  backTo={listBackHref} backLabel="返回项目概览" beforeLeave={confirmDebugLeave}>{debugOpen && user?.role === "ADMIN" ? <Splitter className="project-debug-splitter">
-        <Splitter.Panel min="38%" defaultSize="66%">{detail}</Splitter.Panel>
-        <Splitter.Panel min={420} collapsible><DebugFilesPanel projectId={id} running={running} onDirtyChange={setDebugDirty}/></Splitter.Panel>
-    </Splitter> : detail}</Shell>
-}
 
 type TreeItem = { key: string; title: React.ReactNode; children?: TreeItem[] };
 
@@ -1945,7 +1598,7 @@ function AuthenticatedApp() {
     const [expiredPath, setExpiredPath] = useState<string>();
     const me = useQuery({queryKey: ["me"], queryFn: () => api<CurrentUser>("/auth/me"), retry: false,
         staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false});
-    const projectId = /^\/projects\/([^/]+)(?:\/(?:review|requirement-diff|generation))?\/?$/.exec(location.pathname)?.[1];
+    const projectId = /^\/projects\/([^/]+)(?:\/(?:review|requirement-diff|artifacts))?\/?$/.exec(location.pathname)?.[1];
     const projectIdentity = useQuery({
         queryKey: ["project-identity", projectId],
         queryFn: () => api<CurrentUser>(`/auth/projects/${projectId}`),
@@ -1979,7 +1632,7 @@ function AuthenticatedApp() {
         <Route path="/" element={me.data ? <ProjectsPage/> : <Navigate to="/login"/>}/>
         <Route path="/settings" element={me.data ? <SettingsPage/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id" element={projectAccess ? <ProjectOverviewRoute/> : <Navigate to="/login"/>}/>
-        <Route path="/projects/:id/generation" element={projectAccess ? <ProjectPage/> : <Navigate to="/login"/>}/>
+        <Route path="/projects/:id/artifacts" element={projectAccess ? <ProjectArtifacts/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id/review" element={projectAccess ? <Review/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id/requirement-diff"
             element={projectAccess ? <RequirementDiffPage/> : <Navigate to="/login"/>}/>

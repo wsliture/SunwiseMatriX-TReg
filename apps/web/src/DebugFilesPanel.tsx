@@ -1,11 +1,12 @@
 import {useSearchParams} from "react-router-dom";
-import {BrowseLink, pageHref, projectListParams} from "./navigation";
+import {BrowseLink, projectArtifactsHref} from "./navigation";
+import {ProjectLayout} from "./ProjectLayout";
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import {json} from "@codemirror/lang-json";
 import {markdown} from "@codemirror/lang-markdown";
 import {javascript} from "@codemirror/lang-javascript";
-import {Alert, Button, Empty, message, Modal, Popconfirm, Space, Spin, Tag, Tree, Typography} from "antd";
+import {Alert, Button, Empty, message, Modal, Popconfirm, Space, Spin, Splitter, Tag, Tree, Typography} from "antd";
 import {DeleteOutlined, DownloadOutlined, ReloadOutlined, SaveOutlined} from "@ant-design/icons";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {api, ApiError, type DebugFile, type DebugTreeNode} from "./api";
@@ -45,10 +46,13 @@ const DEBUG_EDITOR_BASIC_SETUP = {
     searchKeymap: true
 } as const;
 
-export function DebugFilesPanel({projectId, running, onDirtyChange}: {
+export function DebugFilesPanel({projectId, projectName, status, runStatus, running}: {
     projectId: string;
+    projectName?: string;
+    status?: string;
+    runStatus?: string;
     running: boolean;
-    onDirtyChange: (dirty: boolean) => void
+
 }) {
     const [params, setParams] = useSearchParams();
     const selectedPath = params.get("debugFile") || undefined;
@@ -61,7 +65,16 @@ export function DebugFilesPanel({projectId, running, onDirtyChange}: {
     const file = useQuery({queryKey: ["debug-project-file", projectId, selectedPath], enabled: Boolean(selectedPath),
         queryFn: () => api<DebugFile>(`/projects/${projectId}/debug-files/file?path=${queryPath(selectedPath!)}`), retry: false});
     const dirty = file.data?.editable === true && file.data?.kind === "text" && draft !== (file.data.content || "");
-    useEffect(() => { dirtyRef.current = dirty; onDirtyChange(dirty) }, [dirty, onDirtyChange]);
+    useEffect(() => { dirtyRef.current = dirty }, [dirty]);
+    const confirmLeave = () => !dirty || window.confirm("当前文件有未保存的修改，离开将丢失这些修改，是否继续？");
+    useEffect(() => {
+        const beforeUnload = (event: BeforeUnloadEvent) => {
+            if (!dirty) return;
+            event.preventDefault(); event.returnValue = "";
+        };
+        window.addEventListener("beforeunload", beforeUnload);
+        return () => window.removeEventListener("beforeunload", beforeUnload);
+    }, [dirty]);
     useEffect(() => { selectedRef.current = selectedPath }, [selectedPath]);
     useEffect(() => {
         if (file.data?.kind === "text") setDraft(file.data.content || "");
@@ -136,25 +149,34 @@ export function DebugFilesPanel({projectId, running, onDirtyChange}: {
     const structured = selectedPath?.toLowerCase().endsWith(".json") || selectedPath?.toLowerCase().endsWith(".jsonc");
     const info = file.data;
 
-    return <section className="debug-files-panel">
-        <div className="debug-files-header"><div><Typography.Title level={4}>项目文件调试器</Typography.Title>
-            <Typography.Text type="secondary">文件变化将实时同步；源文件仅支持浏览和下载</Typography.Text></div>
-            <Space wrap><Button icon={<DownloadOutlined/>} onClick={downloadArchive}>下载整个项目目录</Button>
-                <Button icon={<ReloadOutlined/>} onClick={() => { void qc.invalidateQueries({queryKey: ["debug-project-tree", projectId]}) }}>刷新</Button></Space></div>
-        <Alert type="warning" showIcon message="直接修改磁盘产物不会自动刷新评审索引，必要时请重新运行相应流程。"/>
-        {running && <Alert type="error" showIcon message="分析任务正在运行"
-            description="保存或删除可能与 Agent 同时写入文件；系统会检测版本冲突，但操作仍可能影响当前流程。"/>}
-        <div className="debug-files-body">
+    const refresh = () => {
+        void qc.invalidateQueries({queryKey: ["debug-project-tree", projectId]});
+        if (!dirty) void reloadFile();
+    };
+    const requestSave = () => {
+        if (!running) {save.mutate(false); return;}
+        Modal.confirm({title: "执行期间保存文件？", content: "任务可能同时写入此文件，直接修改可能影响当前流程。", okText: "继续保存", cancelText: "取消", onOk: () => save.mutateAsync(false)});
+    };
+    const actions = <Space wrap><Button icon={<DownloadOutlined/>} onClick={downloadArchive}>下载整个项目目录</Button>
+        <Button icon={<ReloadOutlined/>} loading={tree.isFetching} onClick={refresh}>刷新</Button></Space>;
+
+    return <ProjectLayout projectId={projectId} projectName={projectName} status={status} runStatus={runStatus}
+        page="artifacts" beforeLeave={confirmLeave} actions={actions}>
+        <section className="debug-files-panel">
+        <Splitter className="debug-files-body">
+            <Splitter.Panel defaultSize={320} min="18%" max="65%">
             <div className="debug-files-tree">{tree.isLoading ? <Spin/> : tree.error ? <Alert type="error" message={tree.error.message}/> :
-                tree.data?.children.length ? <Tree showLine blockNode treeData={treeData(tree.data.children, node => <BrowseLink className="debug-file-link" to={pageHref(`/projects/${encodeURIComponent(projectId)}/generation`, {...projectListParams(params), debugFile: node.path})} beforeLeave={() => node.path === selectedPath || !dirty || window.confirm("当前文件有未保存的修改，切换文件将丢失这些修改，是否继续？")}>{node.name}</BrowseLink>)} selectedKeys={selectedPath ? [selectedPath] : []}
+                tree.data?.children.length ? <Tree showLine blockNode treeData={treeData(tree.data.children, node => <BrowseLink className="debug-file-link" to={projectArtifactsHref(projectId, params, node.path)} beforeLeave={() => node.path === selectedPath || !dirty || window.confirm("当前文件有未保存的修改，切换文件将丢失这些修改，是否继续？")}>{node.name}</BrowseLink>)} selectedKeys={selectedPath ? [selectedPath] : []}
                     onSelect={keys => keys[0] && choose(String(keys[0]))}/> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="项目目录为空"/>}</div>
+            </Splitter.Panel>
+            <Splitter.Panel min="35%">
             <div className="debug-file-editor">{!selectedPath ? <Empty description="请选择文件"/> : file.isLoading ? <Spin/> : file.error ? <Alert type="error" message={file.error.message}/> : info && <>
                 <div className="debug-file-toolbar"><div className="debug-file-title"><Typography.Text strong title={info.path}>{info.path}</Typography.Text>
                     <Space size={4}><Tag>{readableSize(info.size)}</Tag><Tag>{new Date(info.modifiedAt).toLocaleString()}</Tag>{dirty && <Tag color="orange">未保存</Tag>}</Space></div>
                     <Space wrap>{structured && info.editable && info.kind === "text" && <Button loading={formatter.isPending} onClick={() => formatter.mutate()}>格式化 JSON</Button>}
                         <Button icon={<DownloadOutlined/>} onClick={downloadCurrent}>下载</Button>
-                        {info.editable && info.kind === "text" && <Button type="primary" icon={<SaveOutlined/>} disabled={!dirty || externalConflict} loading={save.isPending} onClick={() => save.mutate(false)}>保存</Button>}
-                        {info.deletable && <Popconfirm title="删除文件？" description={<>将永久删除 <b>{info.path}</b>，此操作不可恢复。</>}
+                        {info.editable && info.kind === "text" && <Button type="primary" icon={<SaveOutlined/>} disabled={!dirty || externalConflict} loading={save.isPending} onClick={requestSave}>保存</Button>}
+                        {info.deletable && <Popconfirm title="删除文件？" description={<>将永久删除 <b>{info.path}</b>，此操作不可恢复。{running && " 当前任务正在执行，删除可能影响生成流程。"}</>}
                             okText="删除" cancelText="取消" okButtonProps={{danger: true}} onConfirm={() => remove.mutate()}>
                             <Button danger icon={<DeleteOutlined/>} loading={remove.isPending}>删除</Button></Popconfirm>}</Space></div>
                 {externalConflict && <Alert type="error" showIcon message="文件已被外部修改"
@@ -165,6 +187,8 @@ export function DebugFilesPanel({projectId, running, onDirtyChange}: {
                     info.kind === "image" ? <div className="debug-image-preview"><img alt={info.path} src={`data:${info.mimeType};base64,${info.contentBase64}`}/></div> :
                         <Empty description="不支持在线预览，请下载查看"/>}
             </>}</div>
-        </div>
-    </section>
+            </Splitter.Panel>
+        </Splitter>
+        </section>
+    </ProjectLayout>
 }

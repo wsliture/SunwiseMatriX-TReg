@@ -45,8 +45,8 @@ export function projectDetailHref(projectId: string, params: URLSearchParams) {
     return pageHref(`/projects/${encodeURIComponent(projectId)}`, projectListParams(params));
 }
 
-export function projectGenerationHref(projectId: string, params: URLSearchParams) {
-    return pageHref(`/projects/${encodeURIComponent(projectId)}/generation`, projectListParams(params));
+export function projectArtifactsHref(projectId: string, params: URLSearchParams, debugFile?: string) {
+    return pageHref(`/projects/${encodeURIComponent(projectId)}/artifacts`, {...projectListParams(params), debugFile});
 }
 
 export function dashboardWorkbenchHref(projectId: string, params: URLSearchParams) {

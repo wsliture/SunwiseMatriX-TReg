@@ -5,8 +5,9 @@ import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
 import {ProjectLayout, ProjectRevisionFrame, ProjectWorkbenchFrame} from "../src/ProjectLayout";
 import {overviewStatistics, ProjectOverview} from "../src/ProjectOverview";
 import {validateRequirementUpload} from "../src/RequirementUploadModal";
-import {projectGenerationHref, revisionHistoryHref} from "../src/navigation";
+import {projectArtifactsHref, revisionHistoryHref} from "../src/navigation";
 import {RequirementDiffPage} from "../src/RequirementDiff";
+import {ProjectArtifacts} from "../src/ProjectArtifacts";
 import type {ReviewData, ReviewRecord} from "../src/api";
 
 describe("project workspace", () => {
@@ -22,6 +23,7 @@ describe("project workspace", () => {
         expect(html).toContain('href="/projects/p/requirement-diff?q=test&amp;page=2&amp;entry=dashboard"');
         expect(html.indexOf("/projects/p/review?")).toBeLessThan(html.indexOf("/projects/p/requirement-diff?"));
         expect(html).toContain("修订历史");
+        expect(html).not.toContain("/artifacts");
         if (page === "history") expect(html).toMatch(/href="\/projects\/p\/requirement-diff[^"\n]*"[^>]*class="[^"\n]*selected|class="[^"\n]*selected[^"\n]*"[^>]*href="\/projects\/p\/requirement-diff/);
         expect(html).toContain("测试项目");
         expect(html).toContain("已完成");
@@ -50,8 +52,61 @@ describe("project workspace", () => {
         expect(html).not.toContain("第三方测试");
         qc.clear();
     });
-    it("preserves the generation detail route without stale chapter parameters", () => {
-        expect(projectGenerationHref("p/a", new URLSearchParams("page=3&chapter=4.1"))).toBe("/projects/p%2Fa/generation?page=3");
+    it("builds the artifacts route without stale chapter parameters", () => {
+        expect(projectArtifactsHref("p/a", new URLSearchParams("page=3&chapter=4.1"))).toBe("/projects/p%2Fa/artifacts?page=3");
+    });
+    it.each(["overview", "review", "history", "artifacts"] as const)("renders the admin artifacts menu after revision history on %s", page => {
+        const qc = new QueryClient();
+        qc.setQueryData(["me"], {id: "admin", username: "admin", role: "ADMIN"});
+        const html = renderToStaticMarkup(<QueryClientProvider client={qc}><MemoryRouter initialEntries={["/projects/p/review?q=test&page=2&debugFile=old.json"]}>
+            <ProjectLayout page={page} projectId="p" projectName="测试项目" status="READY_FOR_REVIEW">body</ProjectLayout>
+        </MemoryRouter></QueryClientProvider>);
+        expect(html).toContain('href="/projects/p/artifacts?q=test&amp;page=2"');
+        expect(html.indexOf("/projects/p/requirement-diff?")).toBeLessThan(html.indexOf("/projects/p/artifacts?"));
+        if (page === "artifacts") {
+            expect(html).toContain("<h1>生成工件</h1>");
+            expect(html).toMatch(/class="[^"]*selected[^"]*"[^>]*href="\/projects\/p\/artifacts/);
+        }
+        expect(html).not.toContain("debugFile=old");
+        qc.clear();
+    });
+    it("renders the artifact file tree and editor with the requested header and no static debug notices", () => {
+        const qc = new QueryClient(), path = ".matrix/data/boundary.raw.json";
+        qc.setQueryData(["me"], {id: "admin", username: "admin", role: "ADMIN"});
+        qc.setQueryData(["project", "p"], {id: "p", name: "测试项目", status: "GENERATING", source: "MANUAL", runs: [{id: "r", status: "RUNNING"}]});
+        qc.setQueryData(["debug-project-tree", "p"], {root: "/", children: [{path, name: "boundary.raw.json", type: "file"}]});
+        qc.setQueryData(["debug-project-file", "p", path], {path, kind: "text", editable: true, deletable: true, size: 17, version: "v1", modifiedAt: "2026-12-24T08:00:00Z", content: "{}"});
+        const html = renderToStaticMarkup(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/projects/p/artifacts?q=test&debugFile=${encodeURIComponent(path)}`]}><Routes>
+            <Route path="/projects/:id/artifacts" element={<ProjectArtifacts/>}/>
+        </Routes></MemoryRouter></QueryClientProvider>);
+        expect(html.match(/<h1>生成工件<\/h1>/g)).toHaveLength(1);
+        expect(html).toContain("下载整个项目目录");
+        expect(html).toContain("刷新");
+        expect(html).toContain("debug-files-body");
+        expect(html.indexOf("debug-files-tree")).toBeLessThan(html.indexOf("debug-file-editor"));
+        expect(html).toContain("boundary.raw.json");
+        expect(html).toContain("格式化 JSON");
+        expect(html).toContain("保存");
+        expect(html).toContain("删除");
+        expect(html).not.toContain("项目文件调试器");
+        expect(html).not.toContain("文件变化将实时同步");
+        expect(html).not.toContain("直接修改磁盘产物不会自动刷新评审索引");
+        expect(html).not.toContain("分析任务正在运行");
+        qc.clear();
+    });
+    it.each(["REVIEWER", "VIEWER"])("does not expose artifact content or navigation to %s", role => {
+        const qc = new QueryClient();
+        qc.setQueryData(["me"], {id: "user", username: "user", role});
+        const html = renderToStaticMarkup(<QueryClientProvider client={qc}><MemoryRouter initialEntries={["/projects/p/artifacts"]}>
+            <Routes><Route path="/projects/:id/artifacts" element={<ProjectArtifacts/>}/></Routes>
+        </MemoryRouter></QueryClientProvider>);
+        expect(html).not.toContain("debug-files-panel");
+        expect(html).not.toContain("下载整个项目目录");
+        qc.clear();
+    });
+    it("encodes a file deep link and keeps dashboard filters only", () => {
+        expect(projectArtifactsHref("p/a", new URLSearchParams("q=demo&page=2&chapter=4.1&debugFile=old"), ".matrix/data/a b.json"))
+            .toBe("/projects/p%2Fa/artifacts?q=demo&page=2&debugFile=.matrix%2Fdata%2Fa+b.json");
     });
     it("keeps dashboard filters in the history route without stale version, chapter or document selectors", () => {
         expect(revisionHistoryHref("p/a", new URLSearchParams("q=test&page=3&chapter=4.1&from=x&to=y&entityUid=old&documentId=doc"))).toBe("/projects/p%2Fa/requirement-diff?q=test&page=3&entry=dashboard");
