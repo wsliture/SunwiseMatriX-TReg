@@ -10,6 +10,7 @@ import {createHash} from "node:crypto";
 import path from "node:path";
 import {missingCompletionStages, parseToolOutput, progressOf, workerBatchIndex} from "./progress.js";
 import {indexAvailableRequirements, indexProject} from "./indexing.js";
+import {processDocumentImport} from "./document-import.js";
 import {restorePhase2Edit, restorePublishedPhase2Edit, startPhase2EditWorker} from "./phase2-edit.js";
 import {createRequirementRevision, removeRequirementRevision} from "./requirement-revisions.js";
 import {addUsage, emptyTokenUsage, normalizeTokens, SessionUsageTracker, type TokenUsage} from "./token-usage.js";
@@ -20,10 +21,10 @@ import {deliverMatrixCallbacks, dispatchMatrixJobs, loadPlanningSummary, requeue
 const connection = new Redis(process.env.REDIS_URL || "redis://localhost:6379", {maxRetriesPerRequest: null}),
     db = new Pool({connectionString: process.env.DATABASE_URL}),
     phase2Queue = new Queue("phase2", {connection});
-const matrixQueue = new Queue("phase2", {connection: new Redis(process.env.REDIS_URL || "redis://localhost:6379", {
+const dispatchQueue = new Queue("phase2", {connection: new Redis(process.env.REDIS_URL || "redis://localhost:6379", {
     enableOfflineQueue: false, maxRetriesPerRequest: 1
 })});
-matrixQueue.on("error", error => console.error("Matrix queue connection", error));
+dispatchQueue.on("error", error => console.error("Phase2 dispatch queue connection", error));
 deliverMatrixCallbacks(db);
 
 const auth = Buffer.from(`${process.env.OPENCODE_USERNAME || "opencode"}:${process.env.OPENCODE_PASSWORD || ""}`).toString("base64");
@@ -39,7 +40,7 @@ async function abortMatrixSession(sessionID: string, directory: string) {
         throw new Error("Matrix session abort failed with HTTP " + response.response.status);
     }
 }
-dispatchMatrixJobs(db, matrixQueue, abortMatrixSession);
+dispatchMatrixJobs(db, dispatchQueue, abortMatrixSession);
 
 const STAGE_ARTIFACTS: Record<string, string> = {
     finalize_chapter1_scope: "chapter1-scope.json",
@@ -499,18 +500,8 @@ new Worker("phase2", async job => {
     concurrency: +(process.env.PHASE2_CONCURRENCY || 2)
 }).on("error", error => console.error("Phase2 worker error", error));
 
-new Worker("document-index", async job => {
-    const {projectId, workspacePath, sourceVersion} = job.data as { projectId: string; workspacePath: string; sourceVersion?: number };
-    try {
-        await indexProject(db, projectId, workspacePath);
-        if (sourceVersion !== undefined) await db.query('update "Project" set status=\'PENDING_GENERATION\',"updatedAt"=now() where id=$1 and "workspacePath"=$2 and "sourceVersion"=$3 and status=\'IMPORTING\'', [projectId, workspacePath, sourceVersion]);
-    } catch (error) {
-        if (sourceVersion !== undefined && job.attemptsMade + 1 >= (job.opts.attempts || 1))
-            await db.query('update "Project" set status=\'FAILED\',"updatedAt"=now() where id=$1 and "workspacePath"=$2 and "sourceVersion"=$3 and status=\'IMPORTING\'', [projectId, workspacePath, sourceVersion]);
-        throw error;
-    }
-    return {ok: true}
-}, {connection, concurrency: 2}).on("error", error => console.error("Document index worker error", error));
+new Worker("document-index", job => processDocumentImport(db, dispatchQueue, job),
+    {connection, concurrency: 2}).on("error", error => console.error("Document index worker error", error));
 
 startPhase2EditWorker(connection, db).on("error", error => console.error("Phase2 edit worker error", error));
 

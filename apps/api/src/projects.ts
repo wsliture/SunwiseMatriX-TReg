@@ -209,7 +209,7 @@ export class ProjectsService {
                 const project = original
                     ? await tx.project.update({where: {id: newId}, data: {...data, sourceVersion: {increment: 1}}})
                     : await tx.project.create({data: {...data, id: newId}});
-                await documentQueue.add("index-project", {projectId: newId, workspacePath: target, sourceVersion: project.sourceVersion},
+                await documentQueue.add("index-project", {projectId: newId, workspacePath: target, sourceVersion: project.sourceVersion, autoStart: !original},
                     {jobId: `document-index-${newId}-${project.sourceVersion}`, delay: 1000, attempts: 3, backoff: {type: "fixed", delay: 2000}, removeOnComplete: true});
                 return project;
             }, {timeout: 30000});

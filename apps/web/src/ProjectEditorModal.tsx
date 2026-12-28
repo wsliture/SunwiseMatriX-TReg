@@ -47,7 +47,7 @@ export function ProjectEditorModal({project, onClose, onSaved}: {project?: {id: 
     }), onSuccess: p => {
         void qc.invalidateQueries({queryKey: ["projects"]}); void qc.invalidateQueries({queryKey: ["project", p.id]});
         void qc.invalidateQueries({queryKey: ["source-documents", p.id]});
-        message.success(project ? "项目已保存" : "项目已创建"); onSaved(p);
+        message.success(project ? "项目已保存" : "项目已创建，导入完成后将自动执行"); onSaved(p);
     }});
     const submit = ({name}: {name: string}) => {
         if (!files.length || duplicates.size || pendingUploads.current || save.isPending || project && !query.data) return;
