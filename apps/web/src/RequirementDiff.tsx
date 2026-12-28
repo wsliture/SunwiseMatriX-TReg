@@ -208,16 +208,7 @@ export function RequirementDiffPage() {
                             onClick={() => update({kind: value, entityUid: undefined})}>{label} {count}</Button> : null
                     })}
                 </div>
-                {coverageChanges.length > 0 && <section className="diff-directory-group">
-                    <h4>6 测试需求覆盖状态变化 ({coverageChanges.length})</h4>
-                    {coverageChanges.map(change => <div className="diff-change-item" key={change.sourceRef}>
-                        <span className="diff-change-details">
-                            <span className="diff-change-number">{change.sectionNumber} {change.sectionTitle}</span>
-                            <small>{change.beforeStatus} → {change.afterStatus}</small>
-                        </span>
-                    </div>)}
-                </section>}
-                {!visible.length ? !coverageChanges.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="两个版本没有符合条件的变化"/> :
+                {!visible.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={coverageChanges.length ? "暂无可定位的变更，覆盖表请查看正文对比" : "两个版本没有符合条件的变化"}/> :
                     groups.map(group => <section className="diff-directory-group" key={group.chapter}>
                         <h4>{group.chapter}</h4>
                         {group.items.map(change => {

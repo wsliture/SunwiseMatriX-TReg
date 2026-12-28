@@ -130,6 +130,31 @@ describe("project workspace", () => {
         expect(revision).not.toContain("app-header");
         expect(revision).not.toContain("项目导航");
     });
+    it.each([false, true])("omits coverage status changes from the directory but retains coverage table comparison (onlyChanged=%s)", onlyChanged => {
+        const qc = new QueryClient();
+        const baseline = {id: "v1", sequence: 1, versionLabel: "V1", kind: "GENERATED_BASELINE", createdAt: "2026-12-24T08:00:00Z"};
+        const published = {...baseline, id: "v2", sequence: 2, versionLabel: "V2", kind: "PUBLISHED"};
+        const coverageChapter = (value: string) => ({artifact: "phase2-test-traceability.json", number: "6", title: "测试需求覆盖性说明",
+            blocks: [{type: "table", columns: ["来源", "章节", "名称", "覆盖状态"], rows: [["需求规格说明", "1.1", "标识", value]],
+                coverageRows: [{sourceRef: "primary::SRS-1.1", targetIds: []}]}]});
+        qc.setQueryData(["project", "p"], {id: "p", name: "测试项目", source: "MANUAL", status: "READY_FOR_REVIEW", runs: [], documents: []});
+        qc.setQueryData(["requirement-revisions", "p"], [baseline, published]);
+        qc.setQueryData(["requirement-diff", "p", "v1", "v2"], {from: baseline, to: published, algorithmVersion: "1", summary: {}, changes: [], warnings: []});
+        qc.setQueryData(["revision-document", "p", "v1"], {chapters: [coverageChapter("非测试需求项")], links: []});
+        qc.setQueryData(["revision-document", "p", "v2"], {chapters: [coverageChapter("未覆盖")], links: []});
+        const html = renderToStaticMarkup(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/projects/p/requirement-diff?from=v1&to=v2&onlyChanged=${onlyChanged}`]}>
+            <Routes><Route path="/projects/:id/requirement-diff" element={<RequirementDiffPage/>}/></Routes>
+        </MemoryRouter></QueryClientProvider>);
+        const directory = html.split('class="requirement-diff-directory"')[1].split("</aside>")[0];
+        expect(directory).not.toContain("测试需求覆盖状态变化");
+        expect(directory).not.toContain("1.1 标识");
+        expect(directory).toContain("暂无可定位的变更");
+        const documents = html.split('aria-label="版本对比文档"')[1];
+        expect(documents).toContain("非测试需求项");
+        expect(documents).toContain("未覆盖");
+        expect(documents).not.toContain("当前筛选范围内没有可对比的变更");
+        qc.clear();
+    });
     it.each([false, true])("renders the existing history route in the project layout with saved revisions=%s", hasRevisions => {
         const qc = new QueryClient();
         const baseline = {id: "v1", sequence: 1, versionLabel: "V1", kind: "GENERATED_BASELINE", createdAt: "2026-12-24T08:00:00Z"};
