@@ -28,22 +28,24 @@ describe("project dashboard presentation", () => {
             dashboardStatus: "SUCCEEDED", createdAt: "2026-12-07T07:48:49Z", updatedAt: "2026-12-07T07:48:49Z",
             currentActivity: null, latestRun: null, hasHistory: true, requirementCount: 200, coverage: 100
         };
-        qc.setQueryData(["projects", "dashboard", "Matrix", "SUCCEEDED", 2], {
-            items: [project], total: 7, page: 2, pageSize: 6,
-            statistics: {total: 7, running: 0, completed: 7, stopped: 0, failed: 0}
+        qc.setQueryData(["projects", "dashboard", "Matrix", "SUCCEEDED", 2, 50], {
+            items: [project], total: 51, page: 2, pageSize: 50,
+            statistics: {total: 51, running: 0, completed: 51, stopped: 0, failed: 0}
         });
         const render = (view: string) => renderToStaticMarkup(createElement(QueryClientProvider, {client: qc},
-            createElement(MemoryRouter, {initialEntries: ["/?q=Matrix&status=SUCCEEDED&page=2" + view]}, createElement(ProjectsPage))));
+            createElement(MemoryRouter, {initialEntries: ["/?q=Matrix&status=SUCCEEDED&page=2&pageSize=50" + view]}, createElement(ProjectsPage))));
         try {
             const card = render("");
             expect(card).toContain('class="browse-link dashboard-project-name dashboard-project-card-link"');
-            expect(card).toMatch(/<a[^>]+href="\/projects\/p1\/review\?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;entry=dashboard"[^>]*>Matrix 联调项目<\/a>/);
+            expect(card).toMatch(/<a[^>]+href="\/projects\/p1\/review\?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;pageSize=50&amp;entry=dashboard"[^>]*><span>Matrix 联调项目<\/span><\/a>/);
+            expect(card).toContain('共 51 个项目');
+            expect(card).toContain('50 条/页');
             expect(card).toMatch(/<button[^>]*>[\s\S]*?执行日志[\s\S]*?<\/button>/);
             expect(card).toContain('aria-label="Matrix 联调项目 更多操作"');
             expect(card).not.toMatch(/<a[^>]*dashboard-project-card-link[^>]*>[^<]*<button/);
             const list = render("&view=list");
             expect(list).not.toContain("dashboard-project-card-link");
-            expect(list).toContain('href="/projects/p1/review?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;view=list&amp;entry=dashboard"');
+            expect(list).toContain('href="/projects/p1/review?q=Matrix&amp;status=SUCCEEDED&amp;page=2&amp;pageSize=50&amp;view=list&amp;entry=dashboard"');
             expect(list).toContain('aria-label="Matrix 联调项目 更多操作"');
         } finally {qc.clear();}
     });
@@ -55,14 +57,15 @@ describe("project dashboard presentation", () => {
             dashboardStatus: "PENDING", createdAt: "2026-12-07T07:48:49Z", updatedAt: "2026-12-07T07:48:49Z",
             currentActivity: null, latestRun: null, hasHistory: false, requirementCount: null, coverage: null
         };
-        qc.setQueryData(["projects", "dashboard", "", "", 1], {
-            items: [project], total: 1, page: 1, pageSize: 6,
+        qc.setQueryData(["projects", "dashboard", "", "", 1, 20], {
+            items: [project], total: 1, page: 1, pageSize: 20,
             statistics: {total: 1, running: 0, completed: 0, stopped: 0, failed: 0}
         });
         try {
             const html = renderToStaticMarkup(createElement(QueryClientProvider, {client: qc},
                 createElement(MemoryRouter, null, createElement(ProjectsPage))));
             expect(html).toContain('href="/projects/p2/review?entry=dashboard"');
+            expect(html).toContain('20 条/页');
             expect(html).not.toContain('aria-label="待生成项目 更多操作"');
             expect(html).not.toContain("开始执行");
         } finally {qc.clear();}

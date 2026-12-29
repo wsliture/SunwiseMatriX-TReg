@@ -61,6 +61,38 @@ describe("project list pagination", () => {
 });
 
 describe("project dashboard", () => {
+    function dashboardFixture(total: number) {
+        const now = new Date("2026-12-24T12:00:00Z");
+        const projects = Array.from({length: total}, (_, i) => ({id: `p${i}`, name: `Project ${i}`, source: "MANUAL", sourceVersion: 1,
+            status: "PENDING_GENERATION", workspacePath: "/missing", createdAt: now, updatedAt: now, runs: [], editRuns: []}));
+        const findMany = vi.fn(async ({where}: {where: {projectId: {in: string[]}}}) => where.projectId.in.flatMap(id =>
+            Array.from({length: Number(id.slice(1)) % 3 + 1}, (_, i) => ({projectId: id, nodeType: "requirement", businessId: `req-${i}`, artifact: "", content: {}}))));
+        const tx = {$queryRaw: async () => [{now}], project: {findMany: async () => projects}, testRequirementNode: {findMany}};
+        const db = {$transaction: async (read: (client: typeof tx) => unknown) => read(tx)};
+        return {controller: new ProjectsController(new ProjectsService(db as never)), findMany};
+    }
+    it.each([[undefined, 20], ["20", 20], ["50", 50], ["100", 100]] as const)("supports dashboard page size %s", async (raw, size) => {
+        const {controller, findMany} = dashboardFixture(121);
+        const result = await controller.dashboard("", "2", "", raw);
+        const ids = Array.from({length: Math.min(size, 121 - size)}, (_, i) => `p${size + i}`);
+        expect(result).toMatchObject({total: 121, page: 2, pageSize: size});
+        expect(result.items.map(p => p.id)).toEqual(ids);
+        expect(result.items.map(p => p.requirementCount)).toEqual(ids.map(id => Number(id.slice(1)) % 3 + 1));
+        expect(findMany).toHaveBeenCalledTimes(1);
+        expect(findMany).toHaveBeenCalledWith(expect.objectContaining({where: {projectId: {in: ids}}}));
+    });
+    it.each(["0", "6", "200", "50.0", "", "foo"])("rejects unsupported page size %s", raw => {
+        const {controller, findMany} = dashboardFixture(121);
+        expect(() => controller.dashboard("", "1", "", raw)).toThrow("每页项目数必须为 20、50 或 100");
+        expect(findMany).not.toHaveBeenCalled();
+    });
+    it("clamps the page after deletion or filtering and skips node queries for empty results", async () => {
+        const {controller, findMany} = dashboardFixture(21);
+        await expect(controller.dashboard("", "999", "", "20")).resolves.toMatchObject({total: 21, page: 2, items: [{id: "p20"}]});
+        findMany.mockClear();
+        await expect(controller.dashboard("missing", "3", "", "100")).resolves.toMatchObject({total: 0, page: 1, pageSize: 100, items: []});
+        expect(findMany).not.toHaveBeenCalled();
+    });
     it("counts global statuses while filtering results and excludes previous source versions", async () => {
         const now = new Date("2026-12-24T12:00:00Z");
         const project = (id: string, status: string, runStatus?: string, sourceVersion = 1, runVersion = sourceVersion) => ({

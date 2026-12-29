@@ -19,7 +19,8 @@ const theme: ThemeConfig = {
         colorBorder: "#cbd5e1",
         colorBorderSecondary: "#dce5ef",
         borderRadius: 6,
-        fontFamily: 'Inter, "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif'
+        fontFamily: "var(--matrix-ui-font)",
+        fontSize: 13
     },
     components: {Layout: {headerBg: "#fff", headerColor: "#0f172a"}}
 };

@@ -7,7 +7,7 @@ import {api, type CurrentActivity, type Phase2Run, type CurrentUser, type Projec
 import {ManagementLayout} from "./ManagementLayout";
 import {ProjectEditorModal} from "./ProjectEditorModal";
 import {ExecutionLogDrawer} from "./ExecutionLogDrawer";
-import {BrowseLink, dashboardWorkbenchHref, pageHref} from "./navigation";
+import {BrowseLink, DASHBOARD_DEFAULT_PAGE_SIZE, DASHBOARD_PAGE_SIZES, dashboardPageSize, dashboardWorkbenchHref, pageHref} from "./navigation";
 import {activityPresentation} from "./projectPresentation";
 import {formatElapsed} from "./runMetrics";
 
@@ -51,12 +51,13 @@ export function ProjectsPage() {
     const qc=useQueryClient(), user=qc.getQueryData<CurrentUser>(["me"]), canEdit=user?.role==="ADMIN" || user?.role==="REVIEWER";
     const [params,setParams]=useSearchParams(), q=params.get("q") || "", status=params.get("status") || "", view=params.get("view")==="list" ? "list" : "card";
     const rawPage=Number(params.get("page")), page=Number.isSafeInteger(rawPage) && rawPage>0 ? rawPage : 1, [search,setSearch]=useState(q);
+    const pageSize=dashboardPageSize(params.get("pageSize"));
     const update = (values: Record<string,string|undefined>, replace=false) => setParams(previous => {
         const next=new URLSearchParams(previous); for(const [key,val] of Object.entries(values)) {if(val) next.set(key,val);else next.delete(key);} return next;
     }, {replace});
     useEffect(()=>{setSearch(q);},[q]);
     useEffect(()=>{if(search.trim()===q) return; const timer=setTimeout(()=>update({q:search.trim(),page:undefined},true),300);return()=>clearTimeout(timer);},[search,q]);
-    const query=useQuery({queryKey:["projects","dashboard",q,status,page], queryFn:({signal})=>api<DashboardResponse>(pageHref("/projects/dashboard",{q,status,page:String(page)}),{signal}),
+    const query=useQuery({queryKey:["projects","dashboard",q,status,page,pageSize], queryFn:({signal})=>api<DashboardResponse>(pageHref("/projects/dashboard",{q,status,page:String(page),pageSize:String(pageSize)}),{signal}),
         refetchInterval: query=>query.state.data?.statistics.running || query.state.data?.items.some(p=>p.dashboardStatus==="IMPORTING") ? 3000 : 10000, refetchOnWindowFocus:"always"});
     useEffect(()=>{if(query.data && query.data.page!==page) update({page:query.data.page>1?String(query.data.page):undefined},true);},[query.data?.page,page]);
     const [editor,setEditor]=useState<DashboardProject|"new"|null>(null), [log,setLog]=useState<DashboardProject|null>(null), [now,setNow]=useState(Date.now());
@@ -109,10 +110,10 @@ export function ProjectsPage() {
         </div>
         {query.isPending && <Spin/>}{query.error && <Alert type="error" showIcon message={query.error.message} action={<Button onClick={()=>query.refetch()}>重试</Button>}/>}
         {query.data?.total===0 && <Empty description={q||status?"没有匹配的项目":"暂无项目"}/>}
-        {query.data && query.data.total>0 && (view==="card" ? <div className="project-dashboard-grid">{query.data.items.map(p=><Card key={p.id} className="dashboard-project-card">
-            <div className="dashboard-project-header"><BrowseLink className="dashboard-project-name dashboard-project-card-link" to={href(p)}>{p.name}</BrowseLink>{statusBadge(p)}</div>
+        {query.data && query.data.total>0 && (view==="card" ? <div className="project-dashboard-region"><div className="project-dashboard-grid">{query.data.items.map(p=><Card key={p.id} className="dashboard-project-card">
+            <div className="dashboard-project-header"><BrowseLink className="dashboard-project-name dashboard-project-card-link" to={href(p)} title={p.name}><span>{p.name}</span></BrowseLink>{statusBadge(p)}</div>
             <ProjectProgress project={p} elapsed={elapsed(p)}/><ProjectMetrics project={p}/>{actions(p)}
-        </Card>)}</div> : <Table className="dashboard-table" rowKey="id" dataSource={query.data.items} pagination={false} scroll={{x:1100}} columns={[
+        </Card>)}</div></div> : <Table className="dashboard-table" rowKey="id" dataSource={query.data.items} pagination={false} scroll={{x:1100}} columns={[
             {title:"项目名称",dataIndex:"name",render:(_:unknown,p)=> <BrowseLink className="dashboard-project-name" to={href(p)}>{p.name}</BrowseLink>},
             {title:"状态",render:(_:unknown,p)=>statusBadge(p)},
             {title:"执行进度",width:310,render:(_:unknown,p)=><ProjectProgress project={p} elapsed={elapsed(p)}/>},
@@ -120,7 +121,10 @@ export function ProjectsPage() {
             {title:"需求覆盖率",render:(_:unknown,p)=>projectCoverageText(p)},
             {title:"操作",render:(_:unknown,p)=>actions(p)}
         ]}/>)}
-        {query.data && query.data.total>0 && <div className="project-pagination"><Pagination current={query.data.page} total={query.data.total} pageSize={query.data.pageSize} showSizeChanger={false} onChange={value=>update({page:value>1?String(value):undefined})}/></div>}
+        {query.data && <div className="project-pagination"><Pagination current={query.data.page} total={query.data.total} pageSize={pageSize}
+            showTotal={total=>`共 ${total} 个项目`} showSizeChanger pageSizeOptions={[...DASHBOARD_PAGE_SIZES]}
+            locale={{items_per_page:"条/页",page_size:"每页项目数",prev_page:"上一页",next_page:"下一页",prev_5:"向前5页",next_5:"向后5页",prev_3:"向前3页",next_3:"向后3页"}}
+            onChange={(value,size)=>update(size!==pageSize ? {page:undefined,pageSize:size===DASHBOARD_DEFAULT_PAGE_SIZE?undefined:String(size)} : {page:value>1?String(value):undefined})}/></div>}
         {editor && <ProjectEditorModal key={editor==="new"?"new":editor.id} project={editor==="new"?undefined:editor} onClose={()=>setEditor(null)} onSaved={saved}/>}
         {log && <ExecutionLogDrawer key={log.id} projectId={log.id} projectName={log.name} canStop={!!canEdit&&log.source==="MANUAL"} onStop={id=>stop(log,id)} stopping={execution.isPending} onClose={()=>setLog(null)}/>}
     </ManagementLayout>;

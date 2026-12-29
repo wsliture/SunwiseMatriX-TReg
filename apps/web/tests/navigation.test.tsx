@@ -120,4 +120,12 @@ describe("project dashboard to workbench navigation", () => {
         expect(dashboardWorkbenchHref("p1", new URLSearchParams("page=1.5&view=unknown&debugFile=secret&entry=other")))
             .toBe("/projects/p1/review?entry=dashboard");
     });
+    it.each([50, 100])("keeps page size %i when returning from workbench", size => {
+        const origin = new URLSearchParams(`page=3&pageSize=${size}&view=list`);
+        const url = new URL(dashboardWorkbenchHref("p1", origin), "http://localhost");
+        expect(workbenchBackNavigation("p1", url.searchParams).backTo).toBe(`/?page=3&pageSize=${size}&view=list`);
+    });
+    it.each(["20", "0", "6", "200", "50.0", "foo"])("omits default or invalid page size %s", size => {
+        expect(projectListHref(new URLSearchParams(`pageSize=${size}`))).toBe("/");
+    });
 });

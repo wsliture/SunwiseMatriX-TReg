@@ -35,6 +35,9 @@ import {discardStage, materializeDocuments, parseSelection, projectDirectory, so
 const documentQueue = new Queue("document-index", {connection: new Redis(process.env.REDIS_URL || "redis://localhost:6379", {maxRetriesPerRequest: null})});
 const generationQueue = new Queue("phase2", {connection: new Redis(process.env.REDIS_URL || "redis://localhost:6379", {maxRetriesPerRequest: null})});
 const PROJECT_PAGE_SIZE = 9;
+const DASHBOARD_PAGE_SIZES = [20, 50, 100] as const;
+const DASHBOARD_DEFAULT_PAGE_SIZE = DASHBOARD_PAGE_SIZES[0];
+const DASHBOARD_COVERAGE_CONCURRENCY = 8;
 const projectActivityFields = {
     status: true, currentStage: true, progress: true, startedAt: true, finishedAt: true, createdAt: true
 } as const;
@@ -104,7 +107,7 @@ export class ProjectsService {
         }, {isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead});
     }
 
-    async dashboard(search: string, requestedPage: number, filter: string) {
+    async dashboard(search: string, requestedPage: number, filter: string, pageSize: number = DASHBOARD_DEFAULT_PAGE_SIZE) {
         return readWithRunClock(this.db, async (tx, now) => {
             // Only compact metadata is read for filtering and global status counts.
             const projects = await tx.project.findMany({orderBy: [{createdAt: "desc"}, {id: "desc"}], select: {
@@ -128,10 +131,21 @@ export class ProjectsService {
                 failed: cards.filter(x => x.status === "FAILED").length};
             const filtered = cards.filter(x => (!filter || x.status === filter || filter === "ACTIVE" && ["QUEUED", "RUNNING", "REBUILDING"].includes(x.status)) &&
                 (!search || x.p.name.toLowerCase().includes(search.toLowerCase())));
-            const pageSize = 6, total = filtered.length, page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
-            const items = await Promise.all(filtered.slice((page - 1) * pageSize, page * pageSize).map(async ({p, run, status, activity}) => {
-                const nodes = await tx.testRequirementNode.findMany({where: {projectId: p.id},
-                    select: {nodeType: true, businessId: true, artifact: true, content: true}});
+            const total = filtered.length, page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
+            const pageCards = filtered.slice((page - 1) * pageSize, page * pageSize);
+            // Load nodes only for the visible page, in one query rather than up to 100 individual queries.
+            const pageNodes = pageCards.length ? await tx.testRequirementNode.findMany({
+                where: {projectId: {in: pageCards.map(({p}) => p.id)}},
+                select: {projectId: true, nodeType: true, businessId: true, artifact: true, content: true}
+            }) : [];
+            const nodesByProject = new Map<string, typeof pageNodes>();
+            for (const node of pageNodes) {
+                const group = nodesByProject.get(node.projectId);
+                if (group) group.push(node);
+                else nodesByProject.set(node.projectId, [node]);
+            }
+            const buildCard = async ({p, run, status, activity}: typeof pageCards[number]) => {
+                const nodes = nodesByProject.get(p.id) ?? [];
                 const count = nodes.filter(n => n.nodeType === "requirement").length;
                 let coverage: number | null = null;
                 if (status === "SUCCEEDED") {
@@ -145,7 +159,12 @@ export class ProjectsService {
                     status: p.status, dashboardStatus: status, createdAt: p.createdAt, updatedAt: p.updatedAt,
                     currentActivity: activity, latestRun: run ?? null, hasHistory: Boolean(p.runs.length),
                     requirementCount: count || (status === "SUCCEEDED" ? 0 : null), coverage};
-            }));
+            };
+            // Bound concurrent trace-file reads while preserving the project's original ordering.
+            const items: Awaited<ReturnType<typeof buildCard>>[] = [];
+            for (let i = 0; i < pageCards.length; i += DASHBOARD_COVERAGE_CONCURRENCY) {
+                items.push(...await Promise.all(pageCards.slice(i, i + DASHBOARD_COVERAGE_CONCURRENCY).map(buildCard)));
+            }
             return {items, total, page, pageSize, statistics};
         });
     }
@@ -338,11 +357,13 @@ export class ProjectsController {
         return this.projects.listPage(search.trim(), Number(rawPage));
     }
 
-    @Get("dashboard") dashboard(@Query("q") search: string = "", @Query("page") page: string = "1", @Query("status") status: string = "") {
+    @Get("dashboard") dashboard(@Query("q") search: string = "", @Query("page") page: string = "1", @Query("status") status: string = "",
+                                 @Query("pageSize") pageSize: string = String(DASHBOARD_DEFAULT_PAGE_SIZE)) {
         if (typeof search !== "string" || search.length > 1000 || !/^\d+$/.test(page) || !Number.isSafeInteger(Number(page)) || Number(page) < 1 ||
             !["", "ACTIVE", "QUEUED", "RUNNING", "REBUILDING", "IMPORTING", "SUCCEEDED", "CANCELLED", "FAILED", "PENDING"].includes(status))
             throw new BadRequestException("项目筛选参数无效");
-        return this.projects.dashboard(search.trim(), Number(page), status);
+        if (!DASHBOARD_PAGE_SIZES.some(size => String(size) === pageSize)) throw new BadRequestException("每页项目数必须为 20、50 或 100");
+        return this.projects.dashboard(search.trim(), Number(page), status, Number(pageSize));
     }
 
     private editor(req: any) {

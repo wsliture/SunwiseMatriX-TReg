@@ -26,13 +26,21 @@ export function reviewHref(projectId: string, values: Record<string, string | un
     return pageHref(`/projects/${encodeURIComponent(projectId)}/review`, values, search);
 }
 
+export const DASHBOARD_PAGE_SIZES = [20, 50, 100] as const;
+export const DASHBOARD_DEFAULT_PAGE_SIZE = DASHBOARD_PAGE_SIZES[0];
+export function dashboardPageSize(raw: string | null) {
+    return DASHBOARD_PAGE_SIZES.find(size => String(size) === raw) ?? DASHBOARD_DEFAULT_PAGE_SIZE;
+}
+
 // Carry only dashboard filters across routes; never carry a chapter, revision or debug-file selector.
 export function projectListParams(params: URLSearchParams) {
     const page = Number(params.get("page"));
+    const pageSize = dashboardPageSize(params.get("pageSize"));
     return {
         q: params.get("q") || undefined,
         status: params.get("status") || undefined,
         page: Number.isSafeInteger(page) && page > 1 ? String(page) : undefined,
+        pageSize: pageSize !== DASHBOARD_DEFAULT_PAGE_SIZE ? String(pageSize) : undefined,
         view: params.get("view") === "list" ? "list" : undefined
     };
 }
