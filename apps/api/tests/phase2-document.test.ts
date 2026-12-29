@@ -260,7 +260,7 @@ describe("hardware interface anchors", () => {
         }))
     });
 
-    it("provides empty flow bindings and three table regions for a hardware topic", async () => {
+    it("provides empty flow bindings and only input/output table regions for a hardware topic", async () => {
         const workspace = await mkdtemp(path.join(tmpdir(), "hardware-empty-flow-"));
         const dataDir = path.join(workspace, ".matrix", "data");
         await mkdir(dataDir, {recursive: true});
@@ -276,7 +276,37 @@ describe("hardware interface anchors", () => {
             const part = block.parts?.[0];
             return part?.editable && JSON.parse(Buffer.from(part.binding.edit_key,"base64url").toString()).field;
         })).toEqual(["input_flow.0","output_flow","topics.0.input_flow","topics.0.output_flow.0"]);
-        expect(blocks.filter(block => block.hardwareTables)).toHaveLength(6);
+        expect(blocks.filter(block => block.hardwareTables)).toHaveLength(5);
+        expect(blocks.filter(block => block.type === "table_selector").map(block => block.selectionRole)).toEqual(["概述", "输入流", "输出流", "输入流", "输出流"]);
+        expect(blocks.filter(block => block.hardwareSection?.context.startsWith("3.1.1.1 ")).every(block => block.hardwareSection?.role !== "概述")).toBe(true);
+    });
+
+    it("keeps imported document tables distinct from source selections and preserves legacy topic overview", async () => {
+        const workspace = await mkdtemp(path.join(tmpdir(), "hardware-table-origins-"));
+        const dataDir = path.join(workspace, ".matrix", "data");
+        await mkdir(dataDir, {recursive: true});
+        const artifact = "hardware-interface-model.json";
+        const makeTable = (title: string, id?: string) => ({title, ...(id ? {table_id: id} : {}), columns: ["列"], rows: [["值"]]});
+        await writeFile(path.join(dataDir, artifact), JSON.stringify({interfaces: [{interface_id:"IF-1", title:"CAN", topics:[{
+            title:"遥测", overview_tables:[makeTable("历史概述")], output_tables:[{...makeTable("导入表"),table_html:"<table></table>",table_xml:'<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'},makeTable("原文表","T-1"),makeTable("自建表","CUSTOM-1")]
+        }]}]}));
+        const doc = await buildPhase2Document(workspace, [{id:"root",businessId:"root",artifact,number:"3.1",parentId:null},
+            {id:"interface",businessId:"IF-1",artifact,number:"3.1.1",parentId:"root"}]);
+        const blocks = doc.chapters.flatMap(chapter => chapter.blocks);
+        const output = blocks.filter(block => block.hardwareSection?.context.startsWith("3.1.1.1 ") && block.hardwareSection.role === "输出流");
+        const selector = output.find(block => block.type === "table_selector")!;
+        expect(selector).toMatchObject({documentTableCount:1,selectionBinding:{value:["T-1"]}});
+        expect(output.find(block => block.hardwareTableOrigin === "document")).toMatchObject({caption:expect.stringContaining("导入表")});
+        expect(output.find(block => block.hardwareTableOrigin === "document")?.selectionEditKey).toBeUndefined();
+        expect(output.find(block => block.hardwareTableOrigin === "document")).toMatchObject({
+            documentTable:{key:selector.hardwareSection?.key,index:0,title:"导入表"},
+            cells:[[{text:"A\nB",colSpan:2}],[{text:"C"},{text:"D"}]]
+        });
+        expect(output.find(block => block.hardwareTableOrigin === "source")?.selectionEditKey).toBe(selector.selectionBinding?.edit_key);
+        expect(output.find(block => block.hardwareTables)?.hardwareTables?.tables).toHaveLength(1);
+        const legacy = blocks.filter(block => block.hardwareSection?.legacy);
+        expect(legacy).toHaveLength(1);
+        expect(legacy[0]).toMatchObject({type:"table", caption:expect.stringContaining("历史概述")});
     });
 
     it("binds scalar hardware input and output flows to the whole raw field", async () => {

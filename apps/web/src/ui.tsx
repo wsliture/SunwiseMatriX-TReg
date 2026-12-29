@@ -323,6 +323,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     const [editorDrafts, setEditorDrafts] = useState<Record<string, unknown>>({});
     const [sourceEditBinding, setSourceEditBinding] = useState<Phase2EditBinding>();
     const [tableEditBinding, setTableEditBinding] = useState<Phase2EditBinding>();
+    const [tableEditContext, setTableEditContext] = useState<string>();
     const [sourceModalValues, setSourceModalValues] = useState<string[]>([]);
     const [tableModalValues, setTableModalValues] = useState<string[]>([]);
     const [sourcePickerSearch, setSourcePickerSearch] = useState("");
@@ -1030,9 +1031,10 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             setSourceEditBinding(binding);
             setSourceModalValues([...((editorDrafts[binding.edit_key] ?? binding.value) as string[])]);
             setSourcePickerSearch("")
-        }} onEditTables={binding => {
+        }} onEditTables={(binding, context) => {
             if (interactionLocked) return;
             setTableEditBinding(binding);
+            setTableEditContext(context);
             setTableModalValues([...((editorDrafts[binding.edit_key] ?? binding.value) as string[])]);
             setTablePickerSearch("");
             setTablePreviewId(undefined)
@@ -1388,7 +1390,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 </label>
             }) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的追溯来源"/>}</div>
         </Modal>
-        <Modal title="选择硬件接口引用表格" width={960} open={Boolean(tableEditBinding)} onCancel={() => {
+        <Modal title="选择原文表格" width={960} open={Boolean(tableEditBinding)} onCancel={() => {
             stopEditActivity();
             setTableEditBinding(undefined);
             setTablePreviewId(undefined)
@@ -1399,8 +1401,9 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                 setTableEditBinding(undefined);
                 setTablePreviewId(undefined)
             }} okText="确定" cancelText="取消">
+            {tableEditContext && <div className="phase2-edit-owner">所属：{tableEditContext}</div>}
             <div className="phase2-picker-selected">
-                <div className="phase2-picker-section-title">已选择 {tableModalValues.length} 张</div>
+                <div className="phase2-picker-section-title">已选择原文引用表格 {tableModalValues.length} 张</div>
                 <div className="phase2-picker-tags phase2-selected-table-list">{tableModalValues.length ? <SortableTableList ids={tableModalValues}
                     onChange={values => { recordEditActivity(); setTableModalValues(values) }}>
                     {value => {

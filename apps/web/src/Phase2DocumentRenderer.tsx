@@ -1,3 +1,4 @@
+import {DocumentHardwareTable, documentChanges} from "./DocumentHardwareTable";
 import {PendingTables, projectTables, TableLayoutEditor} from "./TableLayoutEditor";
 import {CaseContext, CaseLinks} from "./DynamicCases";
 import {BrowseLink} from "./navigation";
@@ -27,7 +28,7 @@ type Props = {
     drafts?: Record<string, unknown>;
     onDraft?: (binding: Phase2EditBinding, value: unknown) => void;
     onEditSources?: (binding: Phase2EditBinding) => void;
-    onEditTables?: (binding: Phase2EditBinding) => void;
+    onEditTables?: (binding: Phase2EditBinding, context?: string) => void;
     tableOperations?: Phase2TableOperation[];
     onDiscardTable?: (key: string, fields: string[]) => void;
     onTableOperation?: (operation: Phase2TableOperation) => void;
@@ -57,6 +58,27 @@ const tableOption = (values: SourceTableOption[] | undefined, key: string) => {
     if (!index) { index = new Map(values.map(item => [item.table_id, item])); tableOptionIndexes.set(values, index) }
     return index.get(key)
 };
+
+function hardwareCustomDraft(group: NonNullable<Phase2Block["hardwareTables"]>, operations?: Phase2TableOperation[]) {
+    const layout = operations?.find(op => op.draft_key === "hardware-tables-" + group.key)?.initial_value;
+    return Array.isArray(layout) ? layout.filter(value => typeof value !== "string") : group.tables;
+}
+
+export function hardwareSectionCounts(blocks: Phase2Block[], drafts?: Record<string, unknown>, operations?: Phase2TableOperation[]) {
+    const selector = blocks.find(block => block.type === "table_selector");
+    const binding = selector?.selectionBinding;
+    const selected = binding ? drafts?.[binding.edit_key] ?? binding.value : undefined;
+    const sourceIds = new Set(Array.isArray(selected) ? selected : blocks.filter(block => block.hardwareTableOrigin === "source").map(block => block.sourceTableId).filter(Boolean));
+    const key = blocks.find(block => block.hardwareSection)?.hardwareSection?.key || blocks.find(block => block.documentTable)?.documentTable?.key;
+    const changes = key ? documentChanges(key, operations) : [];
+    for (const change of changes) if (change.action === "link") sourceIds.add(change.source_id);
+    const source = sourceIds.size;
+    const document = (selector?.documentTableCount ?? blocks.filter(block => block.hardwareTableOrigin === "document").length)
+        - changes.filter(change => change.action !== "edit").length;
+    const group = blocks.find(block => block.hardwareTables)?.hardwareTables;
+    const custom = group ? hardwareCustomDraft(group, operations).length : blocks.filter(block => block.hardwareTableOrigin === "custom").length;
+    return {source, document, custom, total: source + document + custom};
+}
 
 function TraceSourceLinks({targetId, links, onSource, sourceHref, inline = false, showLocate = false, compact = false, editing, binding, onEditSources, drafts, availableSourceRefs, annotation}: {
     targetId?: string;
@@ -445,9 +467,6 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
         if (!editing || !block.requirementBinding?.allow_add) return null;
         const pending = (requirementOperations || []).filter(item => item.container_key === block.requirementBinding?.container_key && item.operation === "add_requirement");
         return <>
-            <div className="phase2-requirement-actions"><Button size="small" icon={<PlusOutlined/>} onClick={openNewRequirement}>
-                新增 TR{block.requirementBinding.interface_label ? `（${block.requirementBinding.interface_label}）` : ""}
-            </Button>{pending.length > 0 && <Tag color="orange">待新增 {pending.length} 项</Tag>}</div>
             {pending.map((operation, index) => <div className="phase2-pending-requirement" key={operation.draft_key || index}>
                 <div className="phase2-pending-requirement-title">
                     <Tag color="green">待新增</Tag>
@@ -467,15 +486,20 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
                 </div>
                 {functionalRequirement && operation.initial_value && <PendingTables
                     tables={operation.initial_value.tables || []} prefix={block.requirementBinding!.tablePrefix}
+                    owner={`${block.requirementBinding!.tablePrefix || ""} 处理 / ${requirementPrefix(block.requirementBinding!.prefix)}${numericSuffix(operation.requested_suffix) || "待编号"}`} addLabel="为此 TR 新增表格"
                     offset={pending.slice(0,index).reduce((n, op) => n + (op.initial_value?.tables?.length || 0),
                         block.requirementBinding!.tableOffset || 0)}
                     onChange={tables => onRequirementOperation?.({...operation, initial_value: {...operation.initial_value!, tables}})}/>}
             </div>)}
+            <div className={`phase2-requirement-actions${functionalRequirement ? " phase2-processing-add" : ""}`}><Button size="small" icon={<PlusOutlined/>} onClick={openNewRequirement}>
+                {functionalRequirement ? "新增处理 TR" : "新增 TR"}{block.requirementBinding.interface_label ? `（${block.requirementBinding.interface_label}）` : ""}
+            </Button>{pending.length > 0 && <Tag color="orange">待新增 {pending.length} 项</Tag>}</div>
             <Modal title={`${editingRequirementDraftKey ? "编辑待新增" : "新增"}${block.requirementBinding.interface_label ? `${block.requirementBinding.interface_label} ` : ""}TR`}
                 open={requirementModalOpen} width={680} okText="加入修改" cancelText="取消"
                 okButtonProps={{disabled: !newRequirement.content.trim() || !functionalRequirement && !newRequirement.related.trim()}}
                 onOk={submitRequirement} onCancel={closeRequirementEditor} destroyOnHidden>
                 <div className="phase2-new-requirement-form">
+                    {functionalRequirement && block.requirementBinding.tablePrefix && <div className="phase2-edit-owner">所属章节：{block.requirementBinding.tablePrefix}.2 处理</div>}
                     {functionalRequirement && <Input addonBefore={requirementPrefix(block.requirementBinding.prefix)} value={newRequirement.suffix}
                         inputMode="numeric" placeholder="数字序号（可留空自动分配）"
                         onChange={event => setNewRequirement(current => ({...current, suffix: numericSuffix(event.target.value)}))}/>}
@@ -501,18 +525,19 @@ function Block({block, links, activeId, mode = "review", annotation, diffAnnotat
         const hasDraft = Object.prototype.hasOwnProperty.call(drafts || {}, block.selectionBinding.edit_key);
         const selectedIds = (drafts?.[block.selectionBinding.edit_key] ?? block.selectionBinding.value) as string[];
         const selectionRole = block.selectionRole || "引用";
+        const linkedIds = block.hardwareSection ? documentChanges(block.hardwareSection.key, tableOperations).flatMap(change => change.action === "link" ? [change.source_id] : []) : [];
+        const referenceCount = new Set([...selectedIds, ...linkedIds]).size;
         return <div className={`phase2-table-selector phase2-table-selector-${selectionRole === "概述" ? "overview" : selectionRole === "输入流" ? "input" : "output"}`}>
             <div className="phase2-table-selector-summary">
-                <span className="phase2-table-selector-role">{selectionRole}表格</span>
-                <span className="phase2-table-selector-description">{block.text}</span>
-                <span className="phase2-table-selector-count">已选择 {selectedIds.length} 张</span>
-                <Button size="small" icon={<PlusOutlined/>} onClick={() => onEditTables?.(block.selectionBinding!)}>选择{selectionRole}表格</Button>
+                <span className="phase2-table-selector-count">原文引用 {referenceCount} 张</span>
+                <Button size="small" icon={<PlusOutlined/>} onClick={() => onEditTables?.(block.selectionBinding!, `${block.hardwareSection?.context || block.text} / ${selectionRole}`)}>选择原文表格</Button>
             </div>
             {hasDraft && <SortableTableList ids={selectedIds} className="phase2-inline-table-sort-list"
                 onChange={values => onDraft?.(block.selectionBinding!, values)}>
                 {tableId => {
                     const option = tableOption(availableTables, tableId);
                     return option ? <div className="phase2-source-table-preview phase2-source-table-inline-preview">
+                        <div className="phase2-table-origin">原文引用表格</div>
                         <div className="phase2-table-caption">{option.title || option.table_id}</div>
                         <div dangerouslySetInnerHTML={{__html: option.table_html}}/>
                     </div> : <Alert type="warning" showIcon message={`未找到引用表格：${tableId}`}/>
@@ -696,15 +721,15 @@ export function Phase2DocumentRenderer({onDiscardTable, chapters, links, activeI
             const deleted = new Set(requirementOperations?.filter(op => op.operation === "delete_requirement").map(op => op.requirement_key));
             const projection = editing && onTableOperation ? projectTables(chapter.blocks.filter(block =>
                 !block.requirementKey || !deleted.has(block.requirementKey)), tableOperations || []) : undefined;
-            const renderBlock = (block: Phase2Block, index: number, footer = false) => {
+            const renderBlock = (block: Phase2Block, index: number, footer = false): ReactNode => {
                 if (block.emptyFlow && !editing) return null;
                 if (block.hardwareTables) {
                     if (!editing || !onTableOperation) return null;
                     const {key, tables} = block.hardwareTables;
                     const draftKey = "hardware-tables-" + key;
-                    const layout = tableOperations?.find(op => op.draft_key === draftKey)?.initial_value;
-                    const draft = Array.isArray(layout) ? layout.filter(value => typeof value !== "string") : tables;
-                    return <PendingTables key={key} tables={draft} offset={0} onChange={next => onTableOperation({
+                    const draft = hardwareCustomDraft({key, tables}, tableOperations);
+                    const section = block.hardwareSection;
+                    return <PendingTables key={key} tables={draft} offset={0} hardware owner={section ? `${section.context} / ${section.role}` : undefined} addLabel={section ? `新增${section.role}表格` : undefined} onChange={next => onTableOperation({
                         container_key:key, draft_key:draftKey, operation:"set_tables", initial_value:next,
                     })}/>;
                 }
@@ -729,12 +754,56 @@ export function Phase2DocumentRenderer({onDiscardTable, chapters, links, activeI
                     block = {...block, parts};
                 }
                 if (!group) return renderOriginal(block, index, footer);
-                return <div key={group.key}>
+                const functional = block.requirementBinding?.mode === "functional";
+                const slots = projection.groups.get(group.key) || [];
+                return <div key={group.key} className={functional ? "phase2-edit-tr" : undefined}>
+                    {functional && <div className="phase2-edit-tr-header"><strong>{block.businessId || "测试需求"}</strong><span>{slots.length} 张表格</span></div>}
                     {renderOriginal(block, index, footer)}
-                    <TableLayoutEditor group={group} slots={projection.groups.get(group.key) || []}
+                    <TableLayoutEditor group={group} slots={slots} owner={functional ? `${group.prefix}.2 处理 / ${block.businessId || "TR"}` : undefined}
                         render={table => renderOriginal(table, index)} submit={onTableOperation}
                         discard={table => onDiscardTable?.(table.tableBinding!.container_key, blockBindings(table).map(b => b.edit_key))}/>
                 </div>
+            };
+            const renderRange = (blocks: Phase2Block[], start: number, footer = false) => {
+                const result: ReactNode[] = [];
+                for (let i = 0; i < blocks.length;) {
+                    const block = blocks[i], section = editing ? block.hardwareSection : undefined;
+                    if (!section) { result.push(renderBlock(block, start + i, footer && i === 0)); i++; continue; }
+                    let end = i + 1;
+                    while (end < blocks.length && blocks[end].hardwareSection?.key === section.key) end++;
+                    const members = blocks.slice(i, end), counts = hardwareSectionCounts(members, drafts, tableOperations);
+                    const role = section.role === "概述" ? "overview" : section.role === "输入流" ? "input" : "output";
+                    result.push(<section key={`${section.key}-${start+i}`} className={`phase2-edit-flow phase2-edit-flow-${role}`} aria-label={`${section.context} / ${section.role}`}>
+                        <div className="phase2-edit-flow-header"><strong>{section.legacy ? "历史概述表格" : section.role}</strong><span>共 {counts.total} 张表格</span></div>
+                        <div className="phase2-edit-flow-body">
+                            {section.legacy && <Alert type="warning" showIcon message="四级标题不应包含概述表格；历史内容已保留，请核对归类。"/>}
+                            {!section.legacy && <div className="phase2-edit-flow-counts">原文引用 {counts.source} 张 · 文档已有 {counts.document} 张 · 自建 {counts.custom} 张</div>}
+                            {members.map((member, offset) => {
+                                if (member.documentTable && onTableOperation && !readOnly && !interactionLocked) {
+                                    const binding = members.find(item => item.selectionBinding)?.selectionBinding;
+                                    const selected = binding ? drafts?.[binding.edit_key] ?? binding.value : members.filter(item => item.hardwareTableOrigin === "source").map(item => item.sourceTableId);
+                                    const ids = [...(Array.isArray(selected) ? selected.map(String) : []),
+                                        ...documentChanges(section.key, tableOperations).flatMap(change => change.action === "link" ? [change.source_id] : [])];
+                                    return <DocumentHardwareTable key={start+i+offset} block={member} operations={tableOperations} submit={onTableOperation}
+                                        sources={availableTables} selectedIds={ids}>{renderBlock(member, start+i+offset)}</DocumentHardwareTable>;
+                                }
+                                if (member.hardwareTableOrigin && !(member.hardwareCustom && !section.legacy)) {
+                                    if (member.selectionEditKey && Object.prototype.hasOwnProperty.call(drafts || {}, member.selectionEditKey)) return null;
+                                    return <div className="phase2-edit-owned-table" key={start+i+offset}>
+                                        <div className="phase2-table-origin">{member.hardwareTableOrigin === "source" ? "原文引用表格" : member.hardwareTableOrigin === "document" ? "文档已有表格" : "自建表格"}</div>
+                                        {renderBlock(member, start+i+offset)}
+                                    </div>;
+                                }
+                                if (member.hardwareTables && !counts.total && !section.legacy) return <div key={`empty-${start+i+offset}`}>
+                                    <div className="phase2-edit-empty">暂无{section.role}表格</div>{renderBlock(member, start+i+offset)}
+                                </div>;
+                                return renderBlock(member, start+i+offset);
+                            })}
+                        </div>
+                    </section>);
+                    i = end;
+                }
+                return result;
             };
             const affected = projection?.changed;
             const mentions = affected?.size ? new Set(chapter.blocks.flatMap(block => blockBindings(block)
@@ -751,11 +820,11 @@ export function Phase2DocumentRenderer({onDiscardTable, chapters, links, activeI
                     const count = [...ids].filter(id => id && workbenchRequirementIds.has(id)).length;
                     return <section key={start} className={card ? "workbench-section-card" : "workbench-section-intro"}>
                         {card && count > 0 && <span className="workbench-section-count">{count} 项 TR</span>}
-                        {blocks.map((block, offset) => renderBlock(block, start + offset, footer && offset === 0))}
+                        {renderRange(blocks, start, footer)}
                         {footer && <TraceSourceLinks targetId={heading.anchorId} links={links} onSource={onSource}
                             sourceHref={sourceHref} compact showLocate/>}
                     </section>
-                }) : chapter.blocks.map((block, index) => renderBlock(block, index))}
+                }) : renderRange(chapter.blocks, 0)}
             </div>
         })}
     </article>

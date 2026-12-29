@@ -70,35 +70,40 @@ function NewTable({table, number, update}: {table: DraftTable; number: string; u
     </div>
 }
 
-export function TableLayoutEditor({group, slots, render, submit, discard}: {
+export function TableLayoutEditor({group, slots, render, submit, discard, owner}: {
     group: Group; slots: Slot[]; render: (block: Phase2Block) => ReactNode;
     submit: (op: Phase2TableOperation) => void; discard: (block: Phase2Block) => void;
+    owner?: string;
 }) {
     function save(next: TableLayout) {
         const unchanged = next.length === group.refs.length && next.every((v,i) => v === group.refs[i]);
         submit({container_key: group.key, operation: "set_tables", draft_key: "layout-" + group.key,
             initial_value: unchanged ? undefined : next});
     }
-    return <TableSlots slots={slots} save={save} render={render} discard={discard}/>;
+    return <TableSlots slots={slots} save={save} render={render} discard={discard} owner={owner} addLabel={owner ? "为此 TR 新增表格" : undefined}/>;
 }
 
-export function PendingTables({tables, prefix, offset, onChange}: {
+export function PendingTables({tables, prefix, offset, onChange, owner, addLabel, hardware}: {
     tables: DraftTable[]; prefix?: string; offset: number; onChange: (tables: DraftTable[]) => void;
+    owner?: string; addLabel?: string; hardware?: boolean;
 }) {
     const slots = tables.map((value, i) => ({value, number: prefix ? `表${prefix}-${offset+i+1}` : "待编号",
         shared: false, repeated: false}));
-    return <TableSlots slots={slots} save={next => onChange(next.filter(value => typeof value !== "string"))}/>;
+    return <TableSlots slots={slots} save={next => onChange(next.filter(value => typeof value !== "string"))} owner={owner} addLabel={addLabel} hardware={hardware}/>;
 }
 
-function TableSlots({slots, save, render, discard}: {
+function TableSlots({slots, save, render, discard, owner, addLabel = "新增表格", hardware}: {
     slots: Slot[]; save: (next: TableLayout) => void;
     render?: (block: Phase2Block) => ReactNode; discard?: (block: Phase2Block) => void;
+    owner?: string; addLabel?: string; hardware?: boolean;
 }) {
     const [dialog, setDialog] = useState<{at: number; title: string; rows: number; cols: number}>();
     const layout = slots.map(slot => slot.value);
     const insert = (at: number) => <Button size="small" icon={<PlusOutlined/>}
-        onClick={() => setDialog({at, title: "", rows: 3, cols: 4})}>新增表格</Button>;
-    return <>
+        onClick={() => setDialog({at, title: "", rows: 3, cols: 4})}>{addLabel}</Button>;
+    return <div className={owner ? "phase2-owned-tables" : undefined}>
+        {owner && !hardware && <div className="phase2-owned-tables-heading">关联表格 · {slots.length} 张</div>}
+        {owner && !hardware && !slots.length && <div className="phase2-edit-empty">暂无关联表格</div>}
         {slots.map(({value, block, number, repeated, shared}, index) => {
             const title = typeof value === "string" ? block?.captionParts?.[1]?.text || value : value.title;
             return <Fragment key={typeof value === "string" ? value : value.id}>
@@ -112,6 +117,7 @@ function TableSlots({slots, save, render, discard}: {
                         <Button size="small" danger icon={<DeleteOutlined/>}>{shared ? "解除关联" : "删除表格"}</Button>
                     </Popconfirm>
                 </Space>
+                {hardware && <div className="phase2-table-origin">自建表格</div>}
                 {typeof value !== "string" ? <NewTable table={value} number={number}
                     update={table => save(layout.map((v,i) => i === index ? table : v))}/>
                     : repeated ? <p>关联{number} {title}</p>
@@ -119,8 +125,8 @@ function TableSlots({slots, save, render, discard}: {
                     : <p>表格无法展示，请检查引用 {value}</p>}
             </Fragment>
         })}
-        {insert(slots.length)}
-        {dialog && <Modal open title="新增表格" okText="确认新增" cancelText="取消" onCancel={() => setDialog(undefined)}
+        <div className={owner ? "phase2-owned-table-footer" : undefined}>{insert(slots.length)}</div>
+        {dialog && <Modal open title={addLabel} okText="确认新增" cancelText="取消" onCancel={() => setDialog(undefined)}
             okButtonProps={{disabled: !dialog.title.trim() || dialog.rows < 1 || dialog.cols < 1 || dialog.rows * dialog.cols > 10000}}
             onOk={() => {
                 const columns = Array.from({length: dialog.cols}, (_,i) => "列" + (i+1));
@@ -130,11 +136,12 @@ function TableSlots({slots, save, render, discard}: {
                 setDialog(undefined);
             }}>
             <Space direction="vertical" style={{width:"100%"}}>
+                {owner && <div className="phase2-edit-owner">所属：{owner}</div>}
                 <label>表格名称<Input autoFocus value={dialog.title} placeholder="无需填写表号" onChange={e => setDialog({...dialog, title: e.target.value})}/></label>
                 <Space>{(["rows","cols"] as const).map(field => <label key={field}>{field === "rows" ? "数据行数 " : "列数 "}
                     <InputNumber min={1} precision={0} value={dialog[field]} onChange={v => setDialog({...dialog, [field]: v ?? 0})}/></label>)}</Space>
                 {dialog.rows * dialog.cols > 10000 && <div role="alert">一次最多创建 10000 个单元格</div>}
             </Space>
         </Modal>}
-    </>
+    </div>
 }

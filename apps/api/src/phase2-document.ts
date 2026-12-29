@@ -17,6 +17,10 @@ export type Phase2TextPart = {flowDirection?: "输入流" | "输出流"} & (
     {text: string; editable?: false} | {text: string; editable: true; binding: Phase2EditBinding; placeholder?: string}
 );
 export type Phase2Block = {
+    hardwareSection?: {key: string; role: "概述" | "输入流" | "输出流"; context: string; legacy?: boolean};
+    hardwareTableOrigin?: "source" | "document" | "custom";
+    documentTableCount?: number;
+    documentTable?: {key: string; index: number; title: string};
     softwareFunctions?: {items: string[]; binding?: Phase2EditBinding};
     emptyFlow?: boolean;
     hardwareCustom?: boolean;
@@ -353,7 +357,7 @@ const decodeXml = (value: string) => value
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"")
     .replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 
-function parseDocxTableXml(xml: string) {
+function parseDocxTableXml(xml: string, preserveText = false) {
     type ParsedCell = {
         text: string;
         colSpan: number;
@@ -368,8 +372,10 @@ function parseDocxTableXml(xml: string) {
                 mergeTag = cellXml.match(/<w:vMerge\b([^>]*)\/?\s*>/)?.[1],
                 merge = mergeTag === undefined ? undefined : /w:val="restart"/.test(mergeTag) ? "restart" : "continue",
                 value: ParsedCell = {
-                    text: decodeXml([...cellXml.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)].map(match => match[1]).join(""))
-                        .replace(/\s+/g, " ").trim(), colSpan, rowSpan: 1, column, merge
+                    text: preserveText ? [...cellXml.matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g)].map(paragraph =>
+                        decodeXml([...paragraph[1].matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)].map(match => match[1]).join(""))).join("\n")
+                        : decodeXml([...cellXml.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)].map(match => match[1]).join(""))
+                            .replace(/\s+/g, " ").trim(), colSpan, rowSpan: 1, column, merge
                 };
             column += colSpan;
             return value
@@ -404,7 +410,7 @@ async function hydrateHardwareTables(data: Json): Promise<string[]> {
     }
     await Promise.all(tables.map(async item => {
         if (typeof item.table_html === "string" && typeof item.table_xml === "string") {
-            const parsed = parseDocxTableXml(item.table_xml);
+            const parsed = parseDocxTableXml(item.table_xml, true);
             if (parsed) Object.assign(item, parsed);
             return;
         }
@@ -440,38 +446,52 @@ function hardware(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
         const interfaceId = text(item.interface_id || item.id), overview = text(item.overview);
         // The interface heading already owns and renders the interface-level trace links.
         // Giving the overview paragraph the same anchor duplicates that exact trace block.
+        const markSection = (start: number, field: string, role: "概述" | "输入流" | "输出流", context: string, legacy = false) => {
+            const section = {key: editKey({artifact,...extra,field}), role, context, ...(legacy ? {legacy: true} : {})};
+            for (let i = start; i < blocks.length; i++) blocks[i].hardwareSection = section;
+        };
+        const overviewStart = blocks.length;
         if (interfaceId || overview) blocks.push(richParagraph([{text: interfaceId + (overview ? "：" : "")}, editablePart(overview, itemBinding("overview", overview, "multiline"))]));
-        const appendTables = (tables: Json[], fallback: string, field: string, selectionRole: "概述" | "输入流" | "输出流") => {
+        const appendTables = (tables: Json[], fallback: string, field: string, selectionRole: "概述" | "输入流" | "输出流", legacy = false) => {
             const custom = (tables || []).filter(table => text(table.table_id).startsWith("CUSTOM-"));
-            const source = (tables || []).filter(table => !custom.includes(table));
-            const selectionBinding = itemBinding(field, source.map(table => text(table.table_id)).filter(Boolean), "table_selection");
-            blocks.push({type: "table_selector", text: fallback,
-                selectionBinding, selectionRole});
-            for (const candidate of [...source, ...custom]) {
+            const existing = (tables || []).filter(table => !custom.includes(table));
+            const source = existing.filter(table => Boolean(text(table.table_id)));
+            const documentTables = existing.filter(table => !text(table.table_id));
+            const selectionBinding = itemBinding(field, [...new Set(source.map(table => text(table.table_id)))], "table_selection");
+            if (!legacy) blocks.push({type: "table_selector", text: fallback,
+                selectionBinding, selectionRole, documentTableCount: documentTables.length});
+            for (const candidate of [...existing, ...custom]) {
                 if (candidate.__unavailable) continue;
+                const origin = custom.includes(candidate) ? "custom" : source.includes(candidate) ? "source" : "document";
+                const selectionEditKey = !legacy && origin === "source" ? selectionBinding?.edit_key : undefined;
                 const sharedKey = text(candidate.table_id) || text(candidate.table_asset?.path);
                 const previousNumber = sharedKey ? renderedTables.get(sharedKey) : undefined;
                 if (previousNumber) {
-                    blocks.push(paragraph(`该表已在前文展示：${previousNumber}。`));
+                    blocks.push({...paragraph(`该表已在前文展示：${previousNumber}。`), hardwareTableOrigin: origin, selectionEditKey});
                     continue
                 }
                 const value = normalizedTable(candidate, fallback);
                 if (value) {
                     const finalNumber = `表${number}-${tableSequence++}`;
                     value.caption = `${finalNumber}  ${cleanTableTitle(value.caption) || fallback}`;
-                    value.hardwareCustom = custom.includes(candidate);
-                    value.selectionEditKey = value.hardwareCustom ? undefined : selectionBinding?.edit_key;
+                    value.hardwareCustom = !legacy && origin === "custom";
+                    value.hardwareTableOrigin = origin;
+                    if (origin === "document" && typeof candidate.table_xml === "string" && value.cells?.length) {
+                        value.documentTable = {key:editKey({artifact,...extra,field}), index:documentTables.indexOf(candidate), title:text(candidate.title) || fallback};
+                    }
+                    value.selectionEditKey = selectionEditKey;
                     value.sourceTableId = text(candidate.table_id);
                     blocks.push(value);
                     if (sharedKey) renderedTables.set(sharedKey, finalNumber)
                 }
             }
-            blocks.push({type:"hardware_tables", hardwareTables:{
+            if (!legacy) blocks.push({type:"hardware_tables", hardwareTables:{
                 key: editKey({artifact,...extra,field}),
                 tables:custom.map(table => ({id:text(table.table_id),title:text(table.title),columns:table.columns, rows:table.rows}))
             }});
         };
-        const flowGroup = (flows: unknown, tables: Json[], label: string, field: string, tableField: string, selectionRole: "输入流" | "输出流") => {
+        const flowGroup = (flows: unknown, tables: Json[], label: string, field: string, tableField: string, selectionRole: "输入流" | "输出流", context: string) => {
+            const start = blocks.length;
             const indexed = Array.isArray(flows);
             const values = indexed ? flows.map(text) : [text(flows)];
             const first = values.findIndex(Boolean);
@@ -487,20 +507,27 @@ function hardware(data: Json, artifact: string, lookup: ReturnType<typeof maps>)
                     blocks.push(richParagraph([{...part, flowDirection: flowIndex === first ? selectionRole : undefined}]));
                 }
             }
-            appendTables(tables, label, tableField, selectionRole)
+            appendTables(tables, label, tableField, selectionRole);
+            markSection(start, tableField, selectionRole, context);
         };
         appendTables(item.overview_tables, `${title}概述数据表`, "overview_tables", "概述");
-        flowGroup(item.input_flow, item.input_tables, `${title}输入数据表`, "input_flow", "input_tables", "输入流");
-        flowGroup(item.output_flow, item.output_tables, `${title}输出数据表`, "output_flow", "output_tables", "输出流");
+        markSection(overviewStart, "overview_tables", "概述", `${number} ${title}`);
+        flowGroup(item.input_flow, item.input_tables, `${title}输入数据表`, "input_flow", "input_tables", "输入流", `${number} ${title}`);
+        flowGroup(item.output_flow, item.output_tables, `${title}输出数据表`, "output_flow", "output_tables", "输出流", `${number} ${title}`);
         (item.topics || []).forEach((sub: Json, subIndex: number) => {
             const topicNumber = `${number}.${subIndex + 1}`,
                 topicNode = lookup.anchor(artifact, topicNumber, text(sub.business_id || sub.requirement_id || sub.id));
             const topicHeading = heading(`${topicNumber} ${text(sub.title || sub.name)}`, 4, topicNode?.id, refs(sub), topicNode?.businessId);
             topicHeading.parts = [{text: `${topicNumber} `}, editablePart(sub.title || sub.name, itemBinding(`topics.${subIndex}.title`, sub.title || sub.name))];
             blocks.push(topicHeading);
-            appendTables(sub.overview_tables, text(sub.title) + "概述数据表", "topics." + subIndex + ".overview_tables", "概述");
-            flowGroup(sub.input_flow, sub.input_tables, `${text(sub.title)}输入数据表`, `topics.${subIndex}.input_flow`, `topics.${subIndex}.input_tables`, "输入流");
-            flowGroup(sub.output_flow, sub.output_tables, `${text(sub.title)}输出数据表`, `topics.${subIndex}.output_flow`, `topics.${subIndex}.output_tables`, "输出流")
+            const context = `${topicNumber} ${text(sub.title || sub.name)}`;
+            if (sub.overview_tables?.length) {
+                const start = blocks.length, field = `topics.${subIndex}.overview_tables`;
+                appendTables(sub.overview_tables, text(sub.title) + "概述数据表", field, "概述", true);
+                markSection(start, field, "概述", context, true);
+            }
+            flowGroup(sub.input_flow, sub.input_tables, `${text(sub.title)}输入数据表`, `topics.${subIndex}.input_flow`, `topics.${subIndex}.input_tables`, "输入流", context);
+            flowGroup(sub.output_flow, sub.output_tables, `${text(sub.title)}输出数据表`, `topics.${subIndex}.output_flow`, `topics.${subIndex}.output_tables`, "输出流", context)
         })
     });
     if (!(data.interfaces || []).length) blocks.push(paragraph("未识别到可展示的硬件接口内容。"));
