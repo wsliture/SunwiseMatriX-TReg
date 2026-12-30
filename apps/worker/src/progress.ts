@@ -74,29 +74,37 @@ export function workerBatchIndex(mode: string, input: Record<string, unknown>): 
 
 type ToolOutputMetadata = {truncated?: unknown; outputPath?: unknown} | undefined;
 
-export function parseToolOutput(value: string, metadata?: ToolOutputMetadata) {
+export function parseToolOutput(value: string, metadata?: ToolOutputMetadata): {
+    ok?: boolean;
+    mode?: string;
+    error?: string;
+    error_code?: string;
+    retryable?: boolean;
+    failed_candidate_id?: string;
+    summary?: unknown;
+    output?: unknown;
+    warnings?: unknown[];
+    warning_count?: number;
+    warning_details_path?: string;
+    output_details_path?: string;
+    skipped_count?: number;
+} {
+    const outputPath = typeof metadata?.outputPath === "string" ? metadata.outputPath : undefined;
+    if (metadata?.truncated === true) {
+        return {
+            ok: false,
+            error_code: "TOOL_OUTPUT_TRUNCATED",
+            error: `工具输出过长被OpenCode截断，并非某个业务raw.json无效。${outputPath ? `完整工具输出：${outputPath}。` : ""}请检查该工具的输出预算及诊断工件。`,
+        }
+    }
     try {
-        return JSON.parse(value) as {
-            ok?: boolean;
-            mode?: string;
-            error?: string;
-            error_code?: string;
-            retryable?: boolean;
-            failed_candidate_id?: string;
-            summary?: unknown;
-            output?: unknown;
-            warnings?: unknown[];
-            skipped_count?: number
-        }
+        return JSON.parse(value)
     } catch (error) {
-        const outputPath = typeof metadata?.outputPath === "string" ? metadata.outputPath : undefined;
-        const truncated = metadata?.truncated === true || value.includes("The tool call succeeded but the output was truncated");
-        if (truncated) {
-            return {
-                ok: false,
-                error: `工具输出过长被OpenCode截断，并非某个业务raw.json无效。${outputPath ? `完整工具输出：${outputPath}。` : ""}请缩短该prepare阶段的返回内容或读取完整工具输出后重试。`,
-            }
-        }
+        if (value.includes("The tool call succeeded but the output was truncated")) return {
+            ok: false,
+            error_code: "TOOL_OUTPUT_TRUNCATED",
+            error: `工具输出过长被OpenCode截断，并非某个业务raw.json无效。${outputPath ? `完整工具输出：${outputPath}。` : ""}请检查该工具的输出预算及诊断工件。`,
+        };
         const detail = error instanceof Error ? error.message : String(error);
         const preview = value.replace(/\s+/g, " ").trim().slice(0, 240);
         return {

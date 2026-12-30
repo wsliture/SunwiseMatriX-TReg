@@ -315,7 +315,7 @@ async function handleTool(runId: string, part: ToolPart, completed: Set<string>,
     if (part.state.status !== "completed") return;
     const output = parseToolOutput(part.state.output, part.state.metadata);
     if (output.ok !== true) throw new Phase2ExecutionError(
-        `${mode}: ${output.error || "业务执行失败"}`,
+        `${mode}: ${output.error || "业务执行失败"}${output.output_details_path ? ` 完整诊断：${output.output_details_path}` : ""}`,
         String(output.error_code || "WORKFLOW_BUSINESS_ERROR"),
         true,
         typeof output.failed_candidate_id === "string" ? output.failed_candidate_id : undefined,
@@ -340,6 +340,8 @@ async function handleTool(runId: string, part: ToolPart, completed: Set<string>,
         summary: output.summary,
         output: output.output,
         warnings: output.warnings,
+        warning_count: output.warning_count,
+        warning_details_path: output.warning_details_path,
         skipped_count: output.skipped_count
     })
 }

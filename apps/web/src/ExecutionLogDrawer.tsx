@@ -106,7 +106,7 @@ export function ExecutionLogDrawer({projectId, projectName, onClose, onStop, can
             {error && <Alert type="warning" message={error}/>}
             <div ref={scroll} className="execution-log-scroll">{filtered.length ? filtered.map(e => <div className="execution-log-row" key={e.id}>
                 <time dateTime={e.createdAt}>{formatExecutionTimestamp(e.createdAt).split(" ").map((part,i) => <span key={i}>{i > 0 ? ` ${part}` : part}</span>)}</time><span className={`log-level ${eventLevel(e).toLowerCase()}`}>{eventLevel(e)}</span>
-                <div>{eventText(e)}{runWarningDetails(e.payload).warnings.length > 0 && <details><summary>详情</summary>{runWarningDetails(e.payload).warnings.map((w,i) => <p key={i}>{w}</p>)}</details>}</div></div>) : <Empty description={events.length ? "无匹配日志" : "等待任务日志"}/>}</div>
+                <div>{eventText(e)}{runWarningDetails(e.payload).warningCount > 0 && <details><summary>详情</summary>{runWarningDetails(e.payload).warnings.map((w,i) => <p key={i}>{w}</p>)}{runWarningDetails(e.payload).detailsPath && <p>完整警告请在生成工件中查看：{runWarningDetails(e.payload).detailsPath}</p>}</details>}</div></div>) : <Empty description={events.length ? "无匹配日志" : "等待任务日志"}/>}</div>
             <div className="execution-tools"><Checkbox checked={autoScroll} onChange={e => setAutoScroll(e.target.checked)}>自动滚动</Checkbox>
                 {active && canStop && <Button danger loading={stopping} onClick={() => onStop(run.id)}>停止执行</Button>}</div>
             <small className="execution-connection">{connection}</small>

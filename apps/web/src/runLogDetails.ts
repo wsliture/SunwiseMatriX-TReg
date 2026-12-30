@@ -1,4 +1,4 @@
-export type RunWarningDetails = {warnings: string[]; skippedCount: number};
+export type RunWarningDetails = {warnings: string[]; skippedCount: number; warningCount: number; detailsPath?: string};
 
 function readableWarning(value: unknown) {
     if (typeof value === "string") return value.trim();
@@ -12,7 +12,10 @@ export function runWarningDetails(payload: Record<string, unknown>): RunWarningD
     const warnings = Array.isArray(payload.warnings) ? payload.warnings.map(readableWarning).filter(Boolean) : [];
     const rawSkipped = typeof payload.skipped_count === "number" ? payload.skipped_count : Number.NaN;
     const skippedCount = Number.isFinite(rawSkipped) && rawSkipped >= 0 ? Math.floor(rawSkipped) : 0;
-    return {warnings, skippedCount}
+    const rawCount = typeof payload.warning_count === "number" ? payload.warning_count : Number.NaN;
+    const warningCount = Number.isFinite(rawCount) ? Math.max(warnings.length, Math.floor(rawCount)) : warnings.length;
+    const detailsPath = typeof payload.warning_details_path === "string" ? payload.warning_details_path : undefined;
+    return {warnings, skippedCount, warningCount, ...(detailsPath ? {detailsPath} : {})}
 }
 
 export function toggleExpandedEvent(ids: ReadonlySet<string>, eventId: string) {

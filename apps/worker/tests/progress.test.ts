@@ -28,8 +28,22 @@ describe("Phase 2 progress", () => {
             outputPath: "/root/.local/share/opencode/tool-output/tool_123",
         })
         expect(result.ok).toBe(false)
+        expect(result.error_code).toBe("TOOL_OUTPUT_TRUNCATED")
         expect(result.error).toContain("并非某个业务raw.json无效")
         expect(result.error).toContain("/root/.local/share/opencode/tool-output/tool_123")
+    })
+    it("rejects even valid-looking JSON when transport metadata says it was truncated", () => {
+        expect(parseToolOutput('{"ok":true}', {truncated: true})).toMatchObject({
+            ok: false, error_code: "TOOL_OUTPUT_TRUNCATED",
+        })
+    })
+    it("preserves structured output budget errors and diagnostic paths", () => {
+        const result = parseToolOutput(JSON.stringify({
+            ok: false, error_code: "TOOL_OUTPUT_BUDGET_EXCEEDED",
+            output_details_path: "/data/projects/example/.matrix/data/phase2-diagnostics/prepare.json",
+        }))
+        expect(result.error_code).toBe("TOOL_OUTPUT_BUDGET_EXCEEDED")
+        expect(result.output_details_path).toContain("phase2-diagnostics/prepare.json")
     })
     it("extracts every compact worker batch index", () => {
         expect(workerBatchIndex("get_hardware_interface_worker_batch", {hardware_interface_worker_batch_index: 2})).toBe(2)

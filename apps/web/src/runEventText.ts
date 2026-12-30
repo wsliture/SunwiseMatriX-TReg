@@ -14,8 +14,7 @@ export function eventText(item: RunEvent) {
     if (item.type === "command.started") return "已提交测试需求生成命令";
     if (item.type === "stage.running") return `开始：${stage}`;
     if (item.type === "stage.completed") {
-        const {warnings, skippedCount: skipped} = runWarningDetails(item.payload);
-        const warningCount = warnings.length;
+        const {warningCount, skippedCount: skipped} = runWarningDetails(item.payload);
         const detail = [warningCount ? `${warningCount}条容错警告` : "", skipped ? `跳过${skipped}项` : ""].filter(Boolean).join("，");
         return `完成：${stage}${detail ? `（${detail}）` : ""}`
     }

@@ -4,14 +4,19 @@ import {isExpansionKey, isTerminalRunStatus, mergeRunEvents, runWarningDetails, 
 describe("run log warning details", () => {
     it("normalizes warning values and a valid skipped count", () => {
         expect(runWarningDetails({warnings: [" warning ", {table: "T-1"}, 7, ""], skipped_count: 5.9})).toEqual({
-            warnings: ["warning", '{"table":"T-1"}', "7"], skippedCount: 5
+            warnings: ["warning", '{"table":"T-1"}', "7"], skippedCount: 5, warningCount: 3
         })
     });
 
     it("treats absent or malformed details as empty and zero", () => {
         for (const payload of [{}, {warnings: "warning", skipped_count: "5"}, {warnings: [], skipped_count: -1}, {warnings: [], skipped_count: Number.NaN}]) {
-            expect(runWarningDetails(payload)).toEqual({warnings: [], skippedCount: 0})
+            expect(runWarningDetails(payload)).toEqual({warnings: [], skippedCount: 0, warningCount: 0})
         }
+    });
+
+    it("keeps the complete warning count and artifact location when only a preview is returned", () => {
+        expect(runWarningDetails({warnings: ["preview"], warning_count: 356, warning_details_path: ".matrix/data/phase2-diagnostics/a.json"}))
+            .toEqual({warnings: ["preview"], skippedCount: 0, warningCount: 356, detailsPath: ".matrix/data/phase2-diagnostics/a.json"})
     });
 
     it("toggles one event without changing the previous set", () => {
