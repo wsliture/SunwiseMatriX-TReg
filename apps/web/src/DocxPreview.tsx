@@ -1,3 +1,4 @@
+import JSZip from "jszip";
 import {type Chapter, partialHint, statusLabel} from "./Coverage";
 import {isPlainNavigation} from "./navigation";
 import {useCallback, useEffect, useRef, useState} from "react";
@@ -9,6 +10,51 @@ import {isSourcePreamble, matchesNumberedSourceHeading, matchesSourceHeading} fr
 
 const MIN_SCALE = 0.4, MAX_SCALE = 1.5, SCALE_STEP = 0.1;
 type ZoomMode = "fit" | "manual";
+
+// Match the resolver and worker: paragraphs in the main body (including content controls)
+// count, including empty paragraphs but excluding cells, headers and footers.
+async function markHeadings(buffer: ArrayBuffer, nodes: DocumentNode[], anchors: Map<string, string>) {
+    if (!nodes.some(node => node.paragraphIndex != null)) return buffer;
+    const zip = await JSZip.loadAsync(buffer);
+    const xml = await zip.file("word/document.xml")?.async("string");
+    if (!xml) return buffer;
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    const body = doc.getElementsByTagNameNS("*", "body")[0];
+    if (!body?.namespaceURI) return buffer;
+    const ns = body.namespaceURI;
+    const paragraphs = Array.from(body.getElementsByTagNameNS(ns, "p")).filter(child => {
+        for (let parent = child.parentElement; parent && parent !== body; parent = parent.parentElement) {
+            if (parent.localName === "tbl" || parent.localName === "p") return false;
+        }
+        return true;
+    });
+    const prefix = "Matrix" + crypto.getRandomValues(new Uint32Array(1))[0] + "_";
+    let id = 0;
+    for (const bookmark of Array.from(doc.getElementsByTagNameNS(ns, "bookmarkStart"))) {
+        id = Math.max(id, Number(bookmark.getAttributeNS(ns, "id")) || 0);
+    }
+    for (const node of nodes) {
+        if (node.paragraphIndex == null || isSourcePreamble(node)) continue;
+        const paragraph = paragraphs[node.paragraphIndex];
+        if (!paragraph) continue;
+        const text = Array.from(paragraph.getElementsByTagNameNS(ns, "t")).map(t => t.textContent).join("");
+        if (!matchesSourceHeading(text, node.title) && !matchesNumberedSourceHeading(text, node.title, node.number)
+            && !matchesSourceHeading(text, node.text || node.title)) continue;
+        const name = prefix + (++id);
+        const start = doc.createElementNS(ns, "w:bookmarkStart");
+        const end = doc.createElementNS(ns, "w:bookmarkEnd");
+        start.setAttributeNS(ns, "w:name", name);
+        start.setAttributeNS(ns, "w:id", String(id));
+        end.setAttributeNS(ns, "w:id", String(id));
+        const first = paragraph.firstElementChild;
+        paragraph.insertBefore(start, first?.localName === "pPr" ? first.nextSibling : first);
+        paragraph.appendChild(end);
+        anchors.set(node.id, name);
+    }
+    if (!anchors.size) return buffer;
+    zip.file("word/document.xml", new XMLSerializer().serializeToString(doc));
+    return zip.generateAsync({type: "arraybuffer"});
+}
 
 function arrangeReadingSections(wrapper: HTMLElement) {
     const document = wrapper.ownerDocument;
@@ -99,10 +145,11 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
         preview.replaceChildren();
         preview.removeAttribute("style");
         const pendingPreview = preview.ownerDocument.createElement("div");
+        const anchors = new Map<string, string>();
         authenticatedFetch(`/api/documents/${documentId}/file`).then(response => {
             if (!response.ok) throw new Error(`DOCX加载失败（${response.status}）`);
             return response.arrayBuffer()
-        }).then(buffer => renderAsync(buffer, pendingPreview, undefined, {
+        }).then(buffer => markHeadings(buffer, nodes, anchors)).then(buffer => renderAsync(buffer, pendingPreview, undefined, {
             className: "docx", inWrapper: true, ignoreWidth: reading, ignoreHeight: reading,
             ignoreFonts: reading, breakPages: !reading, renderHeaders: !reading, renderFooters: !reading
         })).then(() => {
@@ -120,19 +167,28 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
             for (const node of nodes) {
                 const title = node.title.trim();
                 if (!title || isSourcePreamble(node)) continue;
-                const candidates = paragraphs.filter(item => !used.has(item) && !item.querySelector("a")).reverse();
+                const bookmark = anchors.get(node.id);
+                const exact = bookmark ? preview.querySelector("#" + bookmark)?.closest("p") : null;
+                const candidates = bookmark ? (exact ? [exact] : []) :
+                    paragraphs.filter(item => !used.has(item) && !item.querySelector("a")).reverse();
                 // Prefer the source heading even when an older index points to a body paragraph.
                 const numberedHeading = candidates.find(item =>
                     matchesNumberedSourceHeading(item.textContent || "", node.title, node.number));
                 const inlineHeading = numberedHeading ? undefined : candidates.find(item =>
                     item.firstElementChild && item.firstElementChild === item.firstChild && item.firstChild.nextSibling &&
                     matchesNumberedSourceHeading(item.firstElementChild.textContent || "", node.title, node.number));
-                const element = numberedHeading || inlineHeading ||
+                const element = exact || numberedHeading || inlineHeading ||
                     candidates.find(item => matchesSourceHeading(item.textContent || "", title));
                 if (!element) continue;
                 used.add(element);
                 element.dataset.sourceNodeId = node.id;
                 element.classList.add("source-anchor");
+                if (element.querySelector("a")) {
+                    element.addEventListener("click", event => {
+                        if (!(event.target as Element).closest("a")) navigationRef.current.onNodeClick(node.id);
+                    });
+                    continue;
+                }
                 const anchor = document.createElement("a");
                 anchor.className = "source-heading-link";
                 anchor.href = navigationRef.current.nodeHref?.(node.id) || "#";
@@ -205,7 +261,7 @@ export function DocxPreview({documentId, nodes, activeNodeId, navigationKey, onN
             return;
         }
         const target = container.current.querySelector<HTMLElement>(`[data-source-node-id="${CSS.escape(activeNodeId)}"]`);
-        if (!target && temporaryHighlight && !loading) setMissingHeading(true);
+        if (!target && !loading) setMissingHeading(true);
         const highlight = target?.closest(".source-reader-section") ?? target;
         highlight?.classList.add("source-highlight");
         target?.scrollIntoView({behavior: "smooth", block: "center"});

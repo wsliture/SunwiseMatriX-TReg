@@ -37,7 +37,7 @@ describe("document import automatic generation", () => {
     it("indexes first, then publishes and enqueues a single generation run", async () => {
         const f = fixture();
         await processDocumentImport(f.db, f.queue, job());
-        expect(indexProject).toHaveBeenCalledWith(f.db, "p1", "/source");
+        expect(indexProject).toHaveBeenCalledWith(f.db, "p1", "/source", [], {initialImport: true});
         expect(f.query).toHaveBeenCalledWith(expect.stringContaining("run.queued"), ["p1", "/source", 1, runId]);
         expect(f.add).toHaveBeenCalledWith("matrix-phase2", {runId, projectId: "p1"},
             {jobId: runId, removeOnComplete: 100, removeOnFail: 100});

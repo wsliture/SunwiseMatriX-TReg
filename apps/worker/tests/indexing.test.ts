@@ -2,7 +2,7 @@ import {mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
 import JSZip from "jszip";
 import {tmpdir} from "node:os";
 import path from "node:path";
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
 import {indexProject, planReviewNodeMigrations, projectScopedStableId} from "../src/indexing.js";
 
 describe("project-scoped deterministic database ids", () => {
@@ -56,6 +56,47 @@ describe("review node migration planning", () => {
 });
 
 describe("project indexing transaction", () => {
+    it("keeps repeated outline titles at their source paragraphs before and after generation", async () => {
+        const root = await mkdtemp(path.join(tmpdir(), "matrix-outline-"));
+        const workspace = path.join(root, "workspace");
+        const data = path.join(workspace, ".matrix", "data");
+        const nodes: unknown[][] = [];
+        const db = {connect: async () => ({
+            query: async (sql: string, values: unknown[] = []) => {
+                if (sql.startsWith('insert into "DocumentNode"')) nodes.push(values);
+                return {rowCount: 1, rows: []};
+            },
+            release: () => undefined,
+        })};
+        const toc = [
+            {segment_id: "SRS-001", title: "重复", level: 1, paragraph_index: 1, inferred_number: true},
+            {segment_id: "SRS-1.1", title: "重复", level: 9, paragraph_index: 3, section_path_ids: ["SRS-001", "SRS-1.1"]},
+        ];
+        const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({toc}));
+        try {
+            await mkdir(data, {recursive: true});
+            const file = path.join(workspace, "sample.docx");
+            const zip = new JSZip();
+            zip.file("word/document.xml", "<w:document><w:body><w:p/><w:p><w:r><w:t>重复</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>重复</w:t></w:r></w:p></w:body></w:document>");
+            await writeFile(file, await zip.generateAsync({type: "nodebuffer"}));
+            await indexProject(db as any, "project", workspace, [], {initialImport: true});
+            const tocPath = path.join(data, "toc.json");
+            await writeFile(tocPath, JSON.stringify({toc}));
+            await writeFile(path.join(data, "source-artifacts.json"), JSON.stringify({primary_document: {path: file, toc_path: tocPath}}));
+            await indexProject(db as any, "project", workspace);
+            expect(request).toHaveBeenCalledOnce();
+            expect(nodes.map(node => node[9])).toEqual([1, 3, 1, 3]);
+            expect(nodes[0][3]).toBeNull();
+            expect(nodes[1][7]).toBe(nodes[0][0]);
+            expect(nodes[3][7]).toBe(nodes[2][0]);
+            expect(nodes[3][0]).toBe(nodes[1][0]);
+            expect(nodes[3][2]).toBe("primary::SRS-1.1");
+        } finally {
+            request.mockRestore();
+            await rm(root, {recursive: true, force: true});
+        }
+    });
+
     it("anchors a numbered heading after a parent paragraph that mentions its title", async () => {
         const temporaryRoot = await mkdtemp(path.join(tmpdir(), "matrix-heading-"));
         const workspace = path.join(temporaryRoot, "workspace");

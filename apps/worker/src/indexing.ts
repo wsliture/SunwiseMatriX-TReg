@@ -8,6 +8,10 @@ type Db = Pick<Pool | PoolClient, "query">;
 
 type Json = Record<string, any>;
 type TocEntry = {
+    paragraph_index?: number;
+    source_text?: string;
+    inferred_number?: boolean;
+    para_id?: string;
     segment_id: string;
     level: number;
     title: string;
@@ -63,7 +67,7 @@ export const projectScopedStableId = (prefix: string, projectId: string, value: 
 const asArray = <T>(value: T | T[] | undefined): T[] => value === undefined ? [] : Array.isArray(value) ? value : [value];
 const canonicalSegmentId = (value: string) => value.replace(/__\d+$/, "");
 const normalizeHeading = (value: string) => value.replace(/\s+/g, "").toLowerCase();
-const sectionNumber = (item: TocEntry) => item.segment_id.replace(/^SRS-/, "").replace(/^00+(?=\d)/, "");
+const sectionNumber = (item: TocEntry) => item.segment_id.replace(/-p\d+$/, "").replace(/^SRS-/, "").replace(/^00+(?=\d)/, "");
 
 function matchesHeadingText(actual: string, expected: string) {
     return actual === expected || actual === expected.replace(/_{2,}/g, "");
@@ -172,7 +176,25 @@ function sourceDescriptors(workspace: string, artifacts?: Json) {
     }))
 }
 
-async function indexDocuments(db: Db, projectId: string, workspace: string) {
+async function importOutlines(workspace: string) {
+    const outlines = new Map<string, TocEntry[]>();
+    const url = process.env.MATRIX_PHASE2_RUNNER_URL || "http://localhost:4097";
+    const auth = Buffer.from((process.env.OPENCODE_USERNAME || "opencode") + ":" + (process.env.OPENCODE_PASSWORD || "")).toString("base64");
+    for (const file of await docxFiles(workspace)) {
+        const name = path.relative(workspace, file);
+        const response = await fetch(url + "/v1/phase2/source-outline", {
+            method: "POST", signal: AbortSignal.timeout(120000),
+            headers: {"Content-Type": "application/json", Authorization: "Basic " + auth},
+            body: JSON.stringify({directory: workspace, file: name})
+        });
+        const result = await response.json() as {toc?: TocEntry[], error?: string};
+        if (!response.ok || !Array.isArray(result.toc)) throw new Error(name + ": " + (result.error || response.status));
+        outlines.set(file, result.toc);
+    }
+    return outlines;
+}
+
+async function indexDocuments(db: Db, projectId: string, workspace: string, outlines?: Map<string, TocEntry[]>) {
     const dataDir = path.join(workspace, ".matrix", "data"),
         artifacts = await readJson(path.join(dataDir, "source-artifacts.json"));
     const descriptors = sourceDescriptors(workspace, artifacts), files = await docxFiles(workspace),
@@ -185,20 +207,22 @@ async function indexDocuments(db: Db, projectId: string, workspace: string) {
         try {
             const buffer = await readFile(file), paragraphs = await paragraphsOf(file),
                 tocJson = descriptor?.toc ? await readJson(descriptor.toc) : undefined;
-            let toc = chapterToc((tocJson?.toc || []) as TocEntry[]);
-            if (!toc.length) toc = paragraphs.map(item => item.inlineHeading || item.text)
+            let toc = chapterToc(outlines?.get(file) ?? tocJson?.toc ?? []);
+            const structured = outlines?.has(file) || toc.some(item => item.paragraph_index !== undefined);
+            if (!structured && !toc.length) toc = paragraphs.map(item => item.inlineHeading || item.text)
                 .filter(text => /^(\d+(?:\.\d+)*)\s+\S/.test(text)).map(text => {
                 const match = text.match(/^(\d+(?:\.\d+)*)\s+(.+)$/)!;
                 return {segment_id: `SRS-${match[1]}`, level: match[1].split(".").length, title: match[2]}
             });
-            supplementInlineHeadings(toc, paragraphs);
+            if (!structured) supplementInlineHeadings(toc, paragraphs);
             await db.query('insert into "Document" (id,"projectId",name,"objectKey","fileHash","parseStatus","parseError","outline") values ($1,$2,$3,$4,$5,$6,null,$7) on conflict (id) do update set "objectKey"=excluded."objectKey","fileHash"=excluded."fileHash","parseStatus"=excluded."parseStatus","parseError"=null,"outline"=excluded."outline"', [documentId, projectId, path.basename(file), file, hash(buffer.toString("binary")), "READY", JSON.stringify(toc)]);
             await db.query('delete from "DocumentNode" where "documentId"=$1', [documentId]);
             const nodeIds = new Map<string, string>();
             let searchFrom = 0;
             for (let order = 0; order < toc.length; order++) {
                 const item = toc[order], sourceRef = `${prefix}::${item.segment_id}`,
-                    id = stableId("dn", `${documentId}:${sourceRef}`);
+                    identity = item.paragraph_index === undefined ? sourceRef : "paragraph:" + item.paragraph_index,
+                    id = stableId("dn", documentId + ":" + identity);
                 const pathIds = item.section_path_ids || [],
                     parentRef = pathIds.length > 1 ? `${prefix}::${pathIds[pathIds.length - 2]}` : undefined,
                     number = sectionNumber(item),
@@ -207,10 +231,12 @@ async function indexDocuments(db: Db, projectId: string, workspace: string) {
                 const numbered = (from: number) => paragraphs.find(value => value.index >= from && matchesNumberedHeading(value, item));
                 const unnumbered = (from: number) => paragraphs.find(value =>
                     value.index >= from && matchesHeadingText(normalizeHeading(value.inlineHeading || value.text), title));
-                const paragraph = title && (numbered(searchFrom) || unnumbered(searchFrom) || numbered(0) || unnumbered(0)) || undefined;
+                const paragraph: Paragraph | undefined = item.paragraph_index !== undefined
+                    ? {index: item.paragraph_index, text: item.source_text ?? item.title, paraId: item.para_id}
+                    : title && (numbered(searchFrom) || unnumbered(searchFrom) || numbered(0) || unnumbered(0)) || undefined;
                 if (paragraph) searchFrom = Math.max(searchFrom, paragraph.index + 1);
                 const headingText = paragraph?.inlineHeading || paragraph?.text;
-                await db.query('insert into "DocumentNode" (id,"documentId","sourceRef","number",title,text,level,"parentId","orderIndex","paragraphIndex","paraId","textHash","headingPath") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)', [id, documentId, sourceRef, number === "PREAMBLE" ? null : number, item.title, headingText, item.level, parentRef ? nodeIds.get(parentRef) || null : null, order, paragraph?.index, paragraph?.paraId, hash(headingText || item.title), JSON.stringify(headingPath)]);
+                await db.query('insert into "DocumentNode" (id,"documentId","sourceRef","number",title,text,level,"parentId","orderIndex","paragraphIndex","paraId","textHash","headingPath") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)', [id, documentId, sourceRef, item.inferred_number || number === "PREAMBLE" ? null : number, item.title, headingText, item.level, parentRef ? nodeIds.get(parentRef) || null : null, order, paragraph?.index, paragraph?.paraId, hash(headingText || item.title), JSON.stringify(headingPath)]);
                 nodeIds.set(sourceRef, id)
             }
         } catch (error) {
@@ -418,7 +444,8 @@ async function indexRequirements(db: Db, projectId: string, workspace: string, r
     for (const item of drafts) for (const sourceRef of item.sourceRefs) await add(sourceRef, item.businessId, item.artifact)
 }
 
-export async function indexProject(db: Pool, projectId: string, workspace: string, renames: RequirementIdRename[] = [], options: {skipDocuments?: boolean} = {}) {
+export async function indexProject(db: Pool, projectId: string, workspace: string, renames: RequirementIdRename[] = [], options: {skipDocuments?: boolean; initialImport?: boolean} = {}) {
+    const outlines = options.initialImport ? await importOutlines(workspace) : undefined;
     await rm(path.join(path.dirname(workspace), "preview"), {recursive: true, force: true});
     const client = await db.connect();
     try {
@@ -426,7 +453,7 @@ export async function indexProject(db: Pool, projectId: string, workspace: strin
         const projectLock = await client.query('select id,"workspacePath" from "Project" where id=$1 for update', [projectId]);
         if (!projectLock.rowCount) throw new Error(`无法索引不存在的项目：${projectId}`);
         if (projectLock.rows[0]?.workspacePath && projectLock.rows[0].workspacePath !== workspace) throw new Error("项目源文档版本已改变，拒绝索引旧工作区");
-        if (!options.skipDocuments) await indexDocuments(client, projectId, workspace);
+        if (!options.skipDocuments) await indexDocuments(client, projectId, workspace, outlines);
         await indexRequirements(client, projectId, workspace, renames);
         await client.query("commit")
     } catch (error) {

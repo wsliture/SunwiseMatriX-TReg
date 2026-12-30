@@ -21,7 +21,7 @@ export async function processDocumentImport(db: Pool, queue: Pick<Queue, "add">,
             if (current.source !== "MANUAL" || current.workspacePath !== workspacePath || current.sourceVersion !== sourceVersion)
                 return {ok: true};
             if (current.status === "IMPORTING") {
-                await indexProject(db, projectId, workspacePath);
+                await indexProject(db, projectId, workspacePath, [], {initialImport: true});
                 // Atomically publish the initial run, project state and its queue event.
                 // The conditional update takes the same project row lock as manual starts.
                 await db.query(`with imported as (
@@ -45,7 +45,7 @@ export async function processDocumentImport(db: Pool, queue: Pick<Queue, "add">,
             if (pending.rowCount) await queue.add("matrix-phase2", {runId, projectId},
                 {jobId: runId, removeOnComplete: 100, removeOnFail: 100});
         } else {
-            await indexProject(db, projectId, workspacePath);
+            await indexProject(db, projectId, workspacePath, [], {initialImport: true});
             if (sourceVersion !== undefined) await db.query(
                 'update "Project" set status=\'PENDING_GENERATION\',"updatedAt"=now() where id=$1 and "workspacePath"=$2 and "sourceVersion"=$3 and status=\'IMPORTING\'', scope);
         }

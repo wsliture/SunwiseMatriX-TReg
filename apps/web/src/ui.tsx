@@ -964,6 +964,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             }}
             onSelect={(_, info) => {
                 const key = String(info.node.key);
+                if (key === activeSourceNodeId) setSourceNavigationKey(value => value + 1);
                 navigate(sourceHref(documentId, key));
                 if (coverageIndex.get(key)?.covered === false) return;
                 setTimeout(() => {
