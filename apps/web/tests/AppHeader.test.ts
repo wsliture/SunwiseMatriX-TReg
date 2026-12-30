@@ -9,7 +9,7 @@ describe("app header settings", () => {
         expect(actions).toEqual(["logout"]);
     });
     it("shows account and system settings to administrators", () => {
-        expect(settingsTabsForRole("ADMIN")).toEqual(["password", "users", "opencode", "matrix"])
+        expect(settingsTabsForRole("ADMIN")).toEqual(["password", "opencode", "matrix"])
     });
 
     it("shows only password settings to non-administrators", () => {

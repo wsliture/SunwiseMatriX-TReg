@@ -1,5 +1,6 @@
 import {ProjectsPage} from "./ProjectsPage";
 import {SettingsPage} from "./SettingsPage";
+import {UsersPage} from "./UsersPage";
 import {analyzeCases, CaseCoverageButton, CaseDirectory} from "./CaseCoverage";
 import {CoverageButton, CoverageFilter, type CoverageOperation, type Filter, filterTree, indexCoverage, partialHint, symbols} from "./Coverage";
 import {dynamicTraceFeedback} from "./dynamicTraceFeedback";
@@ -342,6 +343,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     const restoredSource = useRef<string | undefined>(undefined);
     const projectIdentity = useContext(ProjectIdentity);
     const currentUser = qc.getQueryData<CurrentUser>(["me"]) ?? projectIdentity;
+    const canEditRequirements = currentUser?.role === "ADMIN" || currentUser?.role === "REVIEWER";
     useEffect(() => {
         const runId = data.data?.generation?.runId, status = data.data?.generation?.status;
         if (!runId || !(["QUEUED", "RUNNING"] as string[]).includes(status || "")) return;
@@ -361,7 +363,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
     const [draftHydratedScope, setDraftHydratedScope] = useState("");
     const draftScope = currentUser ? `${id}:${currentUser.id}` : "";
     useEffect(() => {
-        if (!currentUser || !id) return;
+        if (!currentUser || !id || !canEditRequirements) return;
         const restored = readPhase2Draft(id, currentUser.id);
         if (restored) {
             setEditorDrafts(restored.editorDrafts);
@@ -374,7 +376,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             setDocumentEditing(true)
         }
         setDraftHydratedScope(draftScope)
-    }, [draftScope]);
+    }, [draftScope, canEditRequirements]);
     useEffect(() => {
         if (draftHydratedScope !== draftScope || !currentUser || !documentEditing) return;
         const hasChanges = Object.keys(editorDrafts).length > 0 || tableOperations.length > 0 || requirementOperations.length > 0 || referenceOperations.length > 0;
@@ -725,6 +727,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         total = scores.correctness * .4 + scores.coverage * .35 + scores.testability * .25,
         grade = total >= 4.5 ? "优秀" : total >= 3.5 ? "良好" : total >= 2.5 ? "合格" : "不合格",
         openEvaluation = (targetId: string) => {
+            if (!canEditRequirements) return false;
             if (evalOpen) {
                 reviewMessage.warning("已有内容质量评估窗口，请先保存或关闭当前窗口");
                 return false
@@ -999,7 +1002,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         onChangeCapture={documentEditing ? recordEditActivity : undefined}
         onBlurCapture={documentEditing ? stopEditActivity : undefined}><CaseContext.Provider value={analysis?.byNode ?? cases.byNode}><Phase2DocumentRenderer
         chapters={chapters} links={data.data?.links || []} hideTitle={embedded} workbenchRequirementIds={workbenchRequirementIds}
-        activeId={selectedRequirement?.id} sourceHref={link => sourceHref(link.sourceNode.document?.id, link.sourceNodeId)} onSource={gotoSource} onEvaluate={isMatrix ? undefined : openEvaluation} evaluationDisabled={generationActive}
+        activeId={selectedRequirement?.id} sourceHref={link => sourceHref(link.sourceNode.document?.id, link.sourceNodeId)} onSource={gotoSource} onEvaluate={isMatrix || !canEditRequirements ? undefined : openEvaluation} evaluationDisabled={generationActive}
         renderCoverageCell={(row, column, value) => {
             if (column === 0 && value === "主SRS") return "需求规格说明";
             if (column === 1) {
@@ -1250,7 +1253,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
                     navigate(requirementHref(nodeId))
                 }}/>
             <Button type="primary" className="phase2-edit-button" icon={<EditOutlined/>}
-                    disabled={interactionLocked || inlineEditor.isLoading} loading={inlineEditor.isLoading}
+                    disabled={!canEditRequirements || interactionLocked || inlineEditor.isLoading} loading={inlineEditor.isLoading}
                     onClick={() => { setPublicationSucceeded(false); setEditorDrafts({}); setDraftExpectedRevision(inlineEditor.data?.revision);
                         setDraftExpectedArtifactRevisions(inlineEditor.data?.artifact_revisions); setDocumentEditing(true) }}>编辑文档</Button>
             <Button icon={<UploadOutlined/>} aria-label="上传需求文档" loading={uploadRequirements.isPending}
@@ -1272,7 +1275,7 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
         </> : <>
             <Button disabled={interactionLocked} onClick={() => { stopEditActivity(); clearEditingDraft() }}>放弃修改</Button>
             <Button type="primary" className="phase2-save-button" icon={<SaveOutlined/>} loading={saveInlineEdit.isPending || rebuilding}
-                    disabled={interactionLocked || generationFinalizing || !changeCount || inlineEditor.isLoading || inlineEditor.isFetching}
+                    disabled={!canEditRequirements || interactionLocked || generationFinalizing || !changeCount || inlineEditor.isLoading || inlineEditor.isFetching}
                     onClick={() => { stopEditActivity(); setSaveConfirmOpen(true) }}>保存并重建（{changeCount}）</Button>
         </>}</Space>
     </div>;
@@ -1497,8 +1500,8 @@ function Review({matrixRun}: {matrixRun?: {projectId: string; runId: string}}) {
             description={editRun.data.errorMessage || "请重新编辑并提交修改。"}/>}
         {failedDraft && <Alert type="error" showIcon message="编辑稿已保存，发布失败"
             description={<>{editRun.data?.errorMessage}{Boolean(editRun.data?.warnings?.length) && <ul>{editRun.data!.warnings!.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul>}</>}
-            action={<div className="phase2-publication-actions"><Button size="small" loading={retryPublication.isPending} onClick={() => retryPublication.mutate()}>重新发布</Button>
-                <Button size="small" danger loading={discardDraft.isPending} onClick={() => discardDraft.mutate()}>放弃编辑稿</Button></div>}
+            action={<div className="phase2-publication-actions"><Button size="small" loading={retryPublication.isPending} disabled={!canEditRequirements} onClick={() => retryPublication.mutate()}>重新发布</Button>
+                <Button size="small" danger loading={discardDraft.isPending} disabled={!canEditRequirements} onClick={() => discardDraft.mutate()}>放弃编辑稿</Button></div>}
         />}
         {publicationWarnings && <Alert type="warning" showIcon closable onClose={() => setPublicationWarnings(undefined)}
             message="发布成功但有警告" description={<><div>跳过操作数：{publicationWarnings.skippedCount}</div><ul>{publicationWarnings.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></>}/>
@@ -1633,6 +1636,7 @@ function AuthenticatedApp() {
     return <ProjectIdentity.Provider value={guest}><Routes>
         <Route path="/login" element={<Login/>}/>
         <Route path="/" element={me.data ? <ProjectsPage/> : <Navigate to="/login"/>}/>
+        <Route path="/users" element={me.data?.role === "ADMIN" && !me.data.service ? <UsersPage/> : <Navigate to={me.data ? "/" : "/login"} replace/>}/>
         <Route path="/settings" element={me.data ? <SettingsPage/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id" element={projectAccess ? <ProjectOverviewRoute/> : <Navigate to="/login"/>}/>
         <Route path="/projects/:id/artifacts" element={projectAccess ? <ProjectArtifacts/> : <Navigate to="/login"/>}/>

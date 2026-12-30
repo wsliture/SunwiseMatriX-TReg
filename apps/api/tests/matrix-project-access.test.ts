@@ -8,7 +8,7 @@ function fixture() {
     const findFirst = vi.fn(async ({where}: {where: {id: string; source?: string; project?: {source: string}}}) =>
         where.id === "matrix" && (where.source || where.project?.source) === "MATRIX" ? {id: where.id} : null);
     const model = {findFirst};
-    const db = {project: model, document: model, phase2Run: model, phase2EditRun: model};
+    const db = {user:{findUnique:vi.fn(async ({where}:{where:{id:string}})=>({id:where.id,role:"REVIEWER",active:true,sessionVersion:0}))}, project: model, document: model, phase2Run: model, phase2EditRun: model};
     const guard = new AuthGuard(db as any);
 
     function verify(id: string, resource?: MatrixResource, options: {public?: boolean; token?: string} = {}) {

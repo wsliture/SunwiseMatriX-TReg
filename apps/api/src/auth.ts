@@ -4,6 +4,7 @@ import {
     CanActivate,
     Controller,
     ExecutionContext,
+    ForbiddenException,
     Get,
     Injectable,
     Post,
@@ -45,7 +46,14 @@ export class AuthGuard implements CanActivate {
         if (token) {
             const session = await jwtVerify(token, secret()).catch(() => null);
             if (session && session.payload.sub !== MATRIX_ANONYMOUS_USER_ID) {
-                request.user = {id: String(session.payload.sub), role: session.payload.role};
+                const id = String(session.payload.sub);
+                const user = await this.db.user.findUnique({where:{id},select:{id:true,role:true,active:true,sessionVersion:true}});
+                // Pre-migration tokens have generation zero; changes to credentials, role or status revoke them.
+                if (!user || !user.active || (session.payload.version ?? 0) !== user.sessionVersion || session.payload.role !== user.role)
+                    throw new UnauthorizedException("登录已失效，请重新登录");
+                if (user.role === "VIEWER" && ["POST","PUT","PATCH","DELETE"].includes(request.method)
+                    && route !== "/api/auth/change-password") throw new ForbiddenException("查看员没有修改权限");
+                request.user = {id:user.id, role:user.role};
                 return true;
             }
         }
@@ -78,14 +86,16 @@ export class AuthService {
     constructor(private db: PrismaService) {
     }
 
-    private signAccessToken(user: {id: string; role: string}) {
-        return new SignJWT({role: user.role}).setProtectedHeader({alg: "HS256"}).setSubject(user.id)
+    private signAccessToken(user: {id: string; role: string; sessionVersion: number}) {
+        return new SignJWT({role: user.role, version:user.sessionVersion}).setProtectedHeader({alg: "HS256"}).setSubject(user.id)
             .setExpirationTime(`${ACCESS_TOKEN_TTL_SECONDS}s`).sign(secret())
     }
 
     async login(username: string, password: string) {
         const user = await this.db.user.findUnique({where: {username}});
-        if (!user || user.id === MATRIX_ANONYMOUS_USER_ID || !await verify(user.passwordHash, password)) throw new UnauthorizedException("用户名或密码错误");
+        if (!user || user.id === MATRIX_ANONYMOUS_USER_ID || !user.active || !await verify(user.passwordHash, password)) throw new UnauthorizedException("用户名或密码错误");
+        const login = await this.db.user.updateMany({where:{id:user.id,active:true,sessionVersion:user.sessionVersion},data:{lastLoginAt:new Date()}});
+        if (!login.count) throw new UnauthorizedException("登录已失效，请重新登录");
         return {
             user: {id: user.id, username: user.username, role: user.role},
             access: await this.signAccessToken(user)
@@ -105,10 +115,10 @@ export class AuthService {
             throw new BadRequestException("新密码长度必须为8至128个字符")
         }
         const user = await this.db.user.findUniqueOrThrow({where: {id: userId}});
-        if (!await verify(user.passwordHash, currentPassword)) throw new UnauthorizedException("当前密码错误");
+        if (!user.active || !await verify(user.passwordHash, currentPassword)) throw new UnauthorizedException("当前密码错误");
         if (await verify(user.passwordHash, newPassword)) throw new BadRequestException("新密码不能与当前密码相同");
         await this.db.$transaction([
-            this.db.user.update({where: {id: userId}, data: {passwordHash: await hash(newPassword)}}),
+            this.db.user.update({where: {id: userId, sessionVersion:user.sessionVersion, active:true}, data: {passwordHash: await hash(newPassword),sessionVersion:{increment:1},updatedAt:new Date()}}),
             this.db.auditLog.create({data: {userId, action: "PASSWORD_CHANGED", resourceType: "User", resourceId: userId}})
         ]);
         return {ok: true}

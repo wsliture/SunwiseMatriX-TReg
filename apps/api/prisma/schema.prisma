@@ -33,6 +33,13 @@ model User {
   username String @unique
   passwordHash String
   role Role @default(REVIEWER)
+  displayName String @default("")
+  department String?
+  remark String?
+  active Boolean @default(true)
+  sessionVersion Int @default(0)
+  lastLoginAt DateTime?
+  updatedAt DateTime @default(now())
   reviews Review[]
   phase2EditRuns Phase2EditRun[]
   editTimeSegments EditTimeSegment[]

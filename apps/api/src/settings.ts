@@ -54,7 +54,7 @@ export class SettingsController {
         try {
             return await this.db.$transaction(async transaction => {
                 const user = await transaction.user.create({
-                    data: {username, passwordHash, role: "REVIEWER"},
+                    data: {username, displayName:username, passwordHash, role: "REVIEWER"},
                     select: {id: true, username: true, role: true, createdAt: true}
                 });
                 await transaction.auditLog.create({data: {

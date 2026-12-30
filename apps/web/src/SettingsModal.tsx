@@ -1,13 +1,13 @@
 import {useEffect, useRef, useState} from "react";
 import {Alert, Button, Form, Input, message, Modal, Space, Spin, Tabs, Typography} from "antd";
-import {ApiOutlined, LockOutlined, RobotOutlined, UserAddOutlined} from "@ant-design/icons";
+import {ApiOutlined, LockOutlined, RobotOutlined} from "@ant-design/icons";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useNavigate} from "react-router-dom";
 import {api, type CurrentUser} from "./api";
 
-export type SettingsTab = "password" | "users" | "opencode" | "matrix";
+export type SettingsTab = "password" | "opencode" | "matrix";
 export function settingsTabsForRole(role?: CurrentUser["role"]): SettingsTab[] {
-    return role === "ADMIN" ? ["password", "users", "opencode", "matrix"] : ["password"];
+    return role === "ADMIN" ? ["password", "opencode", "matrix"] : ["password"];
 }
 
 type MatrixSettingsValues = {callbackBase: string; dynamicTestBase: string};
@@ -60,7 +60,7 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
     inline?: boolean; onNavigationGuard?: (guard: () => boolean) => void
 }) {
     const queryClient = useQueryClient(), navigate = useNavigate(), [passwordForm] = Form.useForm(),
-        [userForm] = Form.useForm(), [configDraft, setConfigDraft] = useState<ModelDraft>(emptyModel),
+        [configDraft, setConfigDraft] = useState<ModelDraft>(emptyModel),
         [savedConfig, setSavedConfig] = useState<ModelSettings | null>(null);
     const tabsShell = useRef<HTMLDivElement>(null);
     const [compactTabs, setCompactTabs] = useState(false);
@@ -93,18 +93,6 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
             message.success("密码修改成功，请重新登录");
             queryClient.setQueryData(["me"], null);
             navigate("/login", {replace: true})
-        }
-    });
-    const createUser = useMutation({
-        mutationFn: (values: {username: string; password: string}) => api<{
-            id: string;
-            username: string;
-            role: string;
-            createdAt: string
-        }>("/settings/users", {method: "POST", body: JSON.stringify(values)}),
-        onSuccess: result => {
-            userForm.resetFields();
-            message.success(`用户“${result.username}”已创建`)
         }
     });
     const saveConfig = useMutation({
@@ -185,23 +173,7 @@ export function SettingsModal({open, activeTab, user, onTabChange, onClose, befo
             {changePassword.error && <Alert type="error" showIcon message={changePassword.error.message}/>}<div className="settings-actions"><Button
                 type="primary" htmlType="submit" loading={changePassword.isPending}>修改密码</Button></div>
         </Form>
-    }, ...(allowedTabs.includes("users") ? [{
-        key: "users", label: "添加用户", icon: inline ? <UserAddOutlined/> : undefined, children: <Form form={userForm} layout="vertical" className="settings-form" colon={!inline} labelWrap
-            onFinish={values => createUser.mutate({username: values.username.trim(), password: values.password})}>
-            <Form.Item name="username" label="用户名" rules={[{required: true, whitespace: true, message: "请输入用户名"},
-                {max: 64, message: "用户名不能超过64个字符"}]}><Input autoComplete="off" placeholder="请输入用户名"/></Form.Item>
-            <Form.Item name="password" label="初始密码" extra={inline ? "密码长度必须为8至128个字符。" : undefined} rules={[{required: true, message: "请输入初始密码"},
-                {min: 8, max: 128, message: "密码长度必须为8至128个字符"}]}><Input.Password autoComplete="new-password"/></Form.Item>
-            <Form.Item name="confirmPassword" label="确认初始密码" dependencies={["password"]} rules={[{required: true, message: "请再次输入初始密码"},
-                ({getFieldValue}: any) => ({validator(_: unknown, value: string) {
-                    return !value || getFieldValue("password") === value ? Promise.resolve() : Promise.reject(new Error("两次输入的密码不一致"))
-                }})]}><Input.Password/></Form.Item>
-            {createUser.isSuccess && <Alert type="success" showIcon closable message={`用户“${createUser.data.username}”创建成功`}
-                description="该用户现在可以使用初始密码登录系统。" onClose={() => createUser.reset()}/>}
-            {createUser.error && <Alert type="error" showIcon message={createUser.error.message}/>}<div className="settings-actions"><Button
-                type="primary" htmlType="submit" loading={createUser.isPending}>创建用户</Button></div>
-        </Form>
-    }, {
+    }, ...(allowedTabs.includes("opencode") ? [{
         key: "opencode", label: "模型配置", icon: inline ? <RobotOutlined/> : undefined, children: <div><Alert type="info" showIcon
             message="配置用于测试需求智能生成的 OpenAI 兼容模型服务。"/>
             {configQuery.isLoading ? <Spin/> : <><Form layout="vertical" className="model-settings-form settings-form" colon={!inline} labelWrap autoComplete="off">

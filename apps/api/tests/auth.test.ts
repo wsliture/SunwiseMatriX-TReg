@@ -17,8 +17,8 @@ describe("simple access-token authentication", () => {
         vi.stubEnv("COOKIE_NAME", " matrix_b_access_token ");
         const passwordHash = await hash("password123");
         const db = {user: {findUnique: vi.fn().mockResolvedValue({
-            id: "user-b", username: "reviewer", role: "REVIEWER", passwordHash
-        })}} as any;
+            id: "user-b", username: "reviewer", role: "REVIEWER", passwordHash, active:true, sessionVersion:0
+        }) , updateMany:vi.fn().mockResolvedValue({count:1})}} as any;
         const auth = new AuthService(db);
         const controller = new AuthController(auth);
         const response = {setCookie: vi.fn(), clearCookie: vi.fn()};
@@ -51,8 +51,8 @@ describe("simple access-token authentication", () => {
         const passwordHash = await hash("password123");
         const db = {
             user: {findUnique: vi.fn().mockResolvedValue({
-                id: "user-1", username: "reviewer", role: "REVIEWER", passwordHash
-            })}
+                id: "user-1", username: "reviewer", role: "REVIEWER", passwordHash, active:true, sessionVersion:0
+            }) , updateMany:vi.fn().mockResolvedValue({count:1})}
         } as any;
 
         const result = await new AuthService(db).login("reviewer", "password123");
@@ -89,13 +89,13 @@ describe("simple access-token authentication", () => {
         expect(result).toEqual({ok: true})
     });
 
-    it("changes the password with an audit record and no refresh-token revocation", async () => {
+    it("changes the password with an audit record and session version revocation", async () => {
         const passwordHash = await hash("password123");
         const update = vi.fn().mockResolvedValue({});
         const auditCreate = vi.fn().mockResolvedValue({});
         const transaction = vi.fn().mockResolvedValue([]);
         const db = {
-            user: {findUniqueOrThrow: vi.fn().mockResolvedValue({id: "user-1", passwordHash}), update},
+            user: {findUniqueOrThrow: vi.fn().mockResolvedValue({id: "user-1", passwordHash,active:true,sessionVersion:0}), update},
             auditLog: {create: auditCreate},
             $transaction: transaction
         } as any;
@@ -104,6 +104,7 @@ describe("simple access-token authentication", () => {
             .resolves.toEqual({ok: true});
 
         expect(update).toHaveBeenCalledOnce();
+        expect(update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({sessionVersion:{increment:1}})}));
         expect(auditCreate).toHaveBeenCalledWith({data: {
             userId: "user-1", action: "PASSWORD_CHANGED", resourceType: "User", resourceId: "user-1"
         }});
@@ -120,4 +121,31 @@ describe("simple access-token authentication", () => {
             where: {id: "user-1"}, select: {id: true, username: true, role: true}
         })
     })
+    it("revokes old tokens for role changes, password resets, and disabled accounts", async () => {
+        const user = {id:"person",username:"person",role:"REVIEWER",active:true,sessionVersion:0,passwordHash:await hash("password123")};
+        const db = {user:{findUnique:vi.fn(async()=>user),updateMany:vi.fn().mockResolvedValue({count:1})}} as any;
+        const auth = new AuthService(db), guard = new AuthGuard(db);
+        const {access} = await auth.login("person","password123");
+        const request = {method:"GET",url:"/api/projects",cookies:{access_token:access}};
+        const context = {getClass:()=>AuthController,getHandler:()=>AuthController.prototype.logout,switchToHttp:()=>({getRequest:()=>request})} as any;
+        await expect(guard.canActivate(context)).resolves.toBe(true);
+        user.sessionVersion++;
+        await expect(guard.canActivate(context)).rejects.toThrow();
+        user.sessionVersion=0;user.role="VIEWER";
+        await expect(guard.canActivate(context)).rejects.toThrow();
+        user.role="REVIEWER";user.active=false;
+        await expect(guard.canActivate(context)).rejects.toThrow();
+        await expect(auth.login("person","password123")).rejects.toThrow();
+    });
+    it("allows viewers to read and change their own password, but not mutate project data", async () => {
+        const user={id:"viewer",username:"viewer",role:"VIEWER",active:true,sessionVersion:0,passwordHash:await hash("password123")};
+        const db={user:{findUnique:vi.fn(async()=>user),updateMany:vi.fn().mockResolvedValue({count:1})}} as any;
+        const {access}=await new AuthService(db).login("viewer","password123");
+        const guard=new AuthGuard(db);
+        const request={method:"GET",url:"/api/projects",cookies:{access_token:access}};
+        const context={getClass:()=>AuthController,getHandler:()=>AuthController.prototype.logout,switchToHttp:()=>({getRequest:()=>request})} as any;
+        await expect(guard.canActivate(context)).resolves.toBe(true);
+        request.method="POST";await expect(guard.canActivate(context)).rejects.toThrow();
+        request.url="/api/auth/change-password";await expect(guard.canActivate(context)).resolves.toBe(true);
+    });
 });

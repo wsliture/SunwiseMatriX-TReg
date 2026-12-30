@@ -22,7 +22,7 @@ function renderSettings(tab: SettingsTab, user = admin) {
 
 describe("system settings layout", () => {
     it.each([
-        ["password", "当前密码", "修改密码"], ["users", "初始密码", "创建用户"],
+        ["password", "当前密码", "修改密码"],
         ["opencode", "模型服务地址", "保存并应用"], ["matrix", "Matrix 回调基地址", "保存配置"]
     ] as const)("uses a left-side category menu and vertical form for %s", (tab, field, action) => {
         const html = renderSettings(tab);
@@ -58,6 +58,7 @@ describe("system settings layout", () => {
         try {
             const html = renderToStaticMarkup(<QueryClientProvider client={qc}><MemoryRouter initialEntries={["/settings"]}><SettingsPage/></MemoryRouter></QueryClientProvider>);
             expect(html).toContain('class="management-settings"');
+            expect(html).toContain('class="management-main management-main-settings"');
             expect(html).toContain("系统管理");
             expect(html).toContain("settings-form");
         } finally {qc.clear();}
